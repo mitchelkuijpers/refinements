@@ -1,0 +1,664 @@
+import {
+  ApiError,
+  Draft,
+  isBusy,
+  Language,
+  type Question,
+  reference,
+  type Segment,
+  type Session,
+  SessionsTag
+} from "#domain/Session"
+import { GetSession } from "#queries/GetSession"
+import { Api } from "#services/Api"
+import { Recorder, RecorderError } from "#services/Recorder"
+import { Command, Component, Head, Subscription, UiSchema } from "@effect/ui"
+import { Html, HtmlSubscription } from "@effect/ui/html"
+import { Effect, Layer, Schema, Stream } from "effect"
+import { AsyncResult } from "effect/reactivity"
+import {
+  duration,
+  LanguageToggle,
+  MicIcon,
+  Readiness,
+  relativeTime,
+  SparkIcon,
+  StopIcon
+} from "../../components/Bits.ts"
+import { Inline, Markdown } from "../../components/Markdown.ts"
+import { AppRoute } from "../../routes.ts"
+
+// Where a recording or a typed note goes: the open discussion, or the answer
+// to one question.
+const DISCUSSION = "discussion"
+const questionIdOf = (target: string) => (target === DISCUSSION ? null : target)
+
+const BARS = 48
+
+export const ApiAction = UiSchema.TaggedEnum({
+  Grill: {},
+  Draft: {},
+  SaveDraft: { draft: Draft },
+  Skip: { questionId: Schema.String },
+  ChangeLanguage: { language: Language },
+  Publish: {},
+  AddNote: { text: Schema.String, questionId: Schema.NullOr(Schema.String) }
+})
+export type ApiAction = typeof ApiAction.Type
+
+export const SessionPageMessage = UiSchema.TaggedEnum({
+  ClickedRecord: { target: Schema.String },
+  SucceededStartRecording: {},
+  FailedStartRecording: { message: Schema.String },
+  MeasuredLevel: { level: Schema.Number, elapsedMs: Schema.Number },
+  ClickedStopRecording: {},
+  ClickedCancelRecording: {},
+  SucceededTranscribe: {},
+  FailedTranscribe: { message: Schema.String },
+  ClickedType: { target: Schema.String },
+  UpdatedNote: { text: Schema.String },
+  SubmittedNote: {},
+  ClickedCancelNote: {},
+  ClickedGrill: {},
+  ClickedSkip: { questionId: Schema.String },
+  ToggledLanguage: { language: Language },
+  ClickedDraft: {},
+  ClickedEditDraft: { draft: Draft },
+  UpdatedDraftTitle: { title: Schema.String },
+  UpdatedDraftBody: { description: Schema.String },
+  ClickedSaveDraft: {},
+  ClickedCancelEdit: {},
+  ClickedPublish: {},
+  ClickedConfirmPublish: {},
+  ClickedCancelPublish: {},
+  ToggledIssue: { open: Schema.Boolean },
+  SucceededRunAction: { action: Schema.String },
+  FailedRunAction: { message: Schema.String },
+  ClickedDismissError: {},
+  PressedSpace: {}
+})
+
+// ---------------------------------------------------------------------------
+// Commands
+// ---------------------------------------------------------------------------
+
+export class StartRecording extends Command.Service<StartRecording>()("session/StartRecording", {
+  success: SessionPageMessage
+}) {
+  static readonly layer = this.toLayer(Effect.gen(function*() {
+    const recorder = yield* Recorder
+    return () =>
+      recorder.start.pipe(
+        Effect.match({
+          onSuccess: () => SessionPageMessage.SucceededStartRecording(),
+          onFailure: (error: RecorderError) => SessionPageMessage.FailedStartRecording({ message: error.message })
+        })
+      )
+  }))
+}
+
+export class StopAndTranscribe extends Command.Service<StopAndTranscribe>()("session/StopAndTranscribe", {
+  args: { id: Schema.String, questionId: Schema.NullOr(Schema.String) },
+  success: SessionPageMessage,
+  invalidates: () => [SessionsTag]
+}) {
+  static readonly layer = this.toLayer(Effect.gen(function*() {
+    const recorder = yield* Recorder
+    const api = yield* Api
+    return ({ id, questionId }) =>
+      recorder.stop.pipe(
+        Effect.flatMap(({ audio, durationMs }) => api.uploadRecording(id, audio, durationMs, questionId)),
+        Effect.match({
+          onSuccess: () => SessionPageMessage.SucceededTranscribe(),
+          onFailure: (error: ApiError | RecorderError) => SessionPageMessage.FailedTranscribe({ message: error.message })
+        })
+      )
+  }))
+}
+
+export class CancelRecording extends Command.Service<CancelRecording>()("session/CancelRecording", {}) {
+  static readonly layer = this.toLayer(Effect.gen(function*() {
+    const recorder = yield* Recorder
+    return () => recorder.cancel
+  }))
+}
+
+export class RunAction extends Command.Service<RunAction>()("session/RunAction", {
+  args: { id: Schema.String, action: ApiAction },
+  success: SessionPageMessage,
+  invalidates: () => [SessionsTag]
+}) {
+  static readonly layer = this.toLayer(Effect.gen(function*() {
+    const api = yield* Api
+    const perform = (id: string, action: ApiAction): Effect.Effect<Session, ApiError> => {
+      switch (action._tag) {
+        case "Grill":
+          return api.grill(id)
+        case "Draft":
+          return api.draft(id)
+        case "SaveDraft":
+          return api.saveDraft(id, action.draft)
+        case "Skip":
+          return api.skipQuestion(id, action.questionId)
+        case "ChangeLanguage":
+          return api.setLanguage(id, action.language)
+        case "Publish":
+          return api.publish(id)
+        case "AddNote":
+          return api.addNote(id, action.text, action.questionId)
+      }
+    }
+    return ({ action, id }) =>
+      perform(id, action).pipe(
+        Effect.match({
+          onSuccess: () => SessionPageMessage.SucceededRunAction({ action: action._tag }),
+          onFailure: (error) => SessionPageMessage.FailedRunAction({ message: error.message })
+        })
+      )
+  }))
+}
+
+// ---------------------------------------------------------------------------
+// Component
+// ---------------------------------------------------------------------------
+
+const SessionPageModel = Schema.Struct({
+    // "starting" while the browser asks for the microphone.
+    recording: Schema.NullOr(Schema.Struct({ target: Schema.String, live: Schema.Boolean })),
+    levels: Schema.Array(Schema.Number),
+    elapsedMs: Schema.Number,
+    transcribing: Schema.NullOr(Schema.String),
+    composing: Schema.NullOr(Schema.String),
+    note: Schema.String,
+    editing: Schema.NullOr(Draft),
+    confirmPublish: Schema.Boolean,
+    issueOpen: Schema.Boolean,
+    error: Schema.NullOr(Schema.String)
+})
+type Model = typeof SessionPageModel.Type
+
+const SessionPageDef = Html.component({
+  name: "SessionPage",
+  props: Schema.Struct({ id: Schema.String }),
+  model: SessionPageModel,
+  message: SessionPageMessage,
+  queries: { session: { query: GetSession, args: ({ props }) => ({ id: props.id }) } }
+})
+
+const run = (id: string, action: ApiAction) => RunAction.make({ id, action })
+
+const sessionOf = ($: { readonly queries: { readonly session: AsyncResult.AsyncResult<Session, ApiError> } }) =>
+  AsyncResult.isSuccess($.queries.session) ? $.queries.session.value : null
+
+// Untagged slices, so the button and the space bar can both run them.
+const startRecording = (target: string) =>
+  SessionPageDef.update(($) =>
+    $.model.recording !== null || $.model.transcribing !== null
+      ? $.model
+      : $.evolve({
+        recording: { target, live: false },
+        levels: [],
+        elapsedMs: 0,
+        error: null,
+        composing: null
+      }).run(StartRecording.make())
+  )
+
+const stopRecording = SessionPageDef.update(($) => {
+  const recording = $.model.recording
+  if (recording === null || !recording.live) return $.model
+  return $.evolve({ recording: null, transcribing: recording.target })
+    .run(StopAndTranscribe.make({ id: $.props.id, questionId: questionIdOf(recording.target) }))
+})
+
+const view = SessionPageDef.view((h, model) =>
+  AsyncResult.match(h.queries.session, {
+    onInitial: () => h.div.class("loading-page").children(h.span.class("spinner"), "Opening session…"),
+    onFailure: () =>
+      h.div.class("empty").children(
+        h.h1.class("display small").children("This session doesn't exist."),
+        h.a.class("button").attr("href", AppRoute.Home.href()).children("Back to start")
+      ),
+    onSuccess: ({ value: session }) => SessionView(h, model, session)
+  }))
+
+const SessionView = SessionPageDef.fragment((h, model: Model, session: Session) => {
+  const open = session.questions.filter((q) => q.status === "open")
+  const rounds = [...new Set(session.questions.map((q) => q.round))].sort((a, b) => b - a)
+  const busy = isBusy(session.agent)
+  return h.div.class("session").children(
+    h.header.class("session-header").children(
+      h.div.class("session-heading").children(
+        h.a.class("back").attr("href", AppRoute.Home.href()).children("← All sessions"),
+        h.a.class("ref").attrs({ href: session.issue.webUrl, target: "_blank", rel: "noreferrer" }).children(
+          reference(session.issue),
+          " ↗"
+        ),
+        h.h1.class("session-title").children(session.issue.title)
+      ),
+      h.div.class("session-meta").children(
+        LanguageToggle(h, session.language, (language) => SessionPageMessage.ToggledLanguage({ language })),
+        Readiness(h, session.agent.readiness, "large", session.agent.readinessNote)
+      )
+    ),
+    model.error !== null &&
+      h.div.class("banner error").attr("role", "alert").children(
+        h.span(model.error),
+        h.button.class("link").attr("type", "button").on("click", SessionPageMessage.ClickedDismissError()).children("Dismiss")
+      ),
+    session.agent.status === "failed" && session.agent.error !== null &&
+      h.div.class("banner error").attr("role", "alert").children(
+        h.span(`Claude stopped: ${session.agent.error}`)
+      ),
+    h.div.class("session-grid").children(
+      h.aside.class("context-column").children(
+        IssuePanel(h, session, model.issueOpen),
+        TranscriptPanel(h, session)
+      ),
+      h.main.class("stage-column").children(
+        DiscussionStage(h, model, session),
+        h.section.class("grill").children(
+          h.div.class("section-head").children(
+            h.h2.class("section-title").children("The grill"),
+            session.agent.readinessNote !== "" && h.p.class("muted small").children(session.agent.readinessNote)
+          ),
+          session.agent.status === "grilling"
+            ? AgentWorking(h, session.questions.length === 0 ? "Claude is reading the code…" : "Claude is digging into your answers…", session.agent.activity)
+            : GrillPrompt(h, session, open.length),
+          rounds.map((round) =>
+            h.div.key(`round-${round}`).class("round").children(
+              h.p.class("round-label").children(`Round ${round}`),
+              session.questions.filter((q) => q.round === round).map((q, index) =>
+                QuestionCard(h, model, session, q, index + 1)
+              )
+            )
+          )
+        ),
+        DraftSection(h, model, session, busy)
+      )
+    )
+  )
+})
+
+const IssuePanel = SessionPageDef.fragment((h, session: Session, open: boolean) =>
+  h.section.class("panel issue-panel", open && "open").children(
+    h.button.class("panel-head").attrs({ type: "button", "aria-expanded": open ? "true" : "false" })
+      .on("click", SessionPageMessage.ToggledIssue({ open: !open })).children(
+        h.span.class("panel-title").children("Original issue"),
+        h.span.class("chevron").attr("aria-hidden", "true").children(open ? "–" : "+")
+      ),
+    h.div.class("panel-body").children(
+      session.issue.labels.length > 0 &&
+        h.div.class("labels").children(session.issue.labels.map((label) => h.span.key(label).class("label-chip").children(label))),
+      session.issue.description.trim() === ""
+        ? h.p.class("muted").children("No description yet.")
+        : Markdown(h, session.issue.description),
+      session.issue.comments.length > 0 &&
+        h.div.class("comments").children(
+          h.p.class("eyebrow").children(`${session.issue.comments.length} comments`),
+          session.issue.comments.map((comment, index) =>
+            h.div.key(String(index)).class("comment").children(
+              h.strong(comment.author),
+              Markdown(h, comment.body)
+            )
+          )
+        )
+    )
+  ))
+
+const TranscriptPanel = SessionPageDef.fragment((h, session: Session) =>
+  h.section.class("panel transcript-panel open").children(
+    h.div.class("panel-head static").children(
+      h.span.class("panel-title").children("Transcript"),
+      h.span.class("muted small").children(
+        `${session.transcript.length} ${session.transcript.length === 1 ? "fragment" : "fragments"}`
+      )
+    ),
+    session.transcript.length === 0
+      ? h.p.class("muted small panel-body").children("Everything you say shows up here, as Hex transcribes it.")
+      : h.ol.class("timeline panel-body").children(
+        [...session.transcript].reverse().map((segment) => TranscriptItem(h, session, segment))
+      )
+  ))
+
+const TranscriptItem = SessionPageDef.fragment((h, session: Session, segment: Segment) => {
+  const question = segment.questionId ? session.questions.find((q) => q.id === segment.questionId) : undefined
+  return h.li.key(segment.id).class("timeline-item", segment.kind).children(
+    h.div.class("timeline-meta").children(
+      h.span.class("kind").children(segment.kind === "answer" ? "Answer" : "Discussion"),
+      h.span.class("muted").children(
+        relativeTime(segment.at),
+        segment.durationMs > 0 ? ` · ${duration(segment.durationMs)}` : ""
+      )
+    ),
+    question && h.p.class("timeline-question").children(question.text),
+    h.p.class("timeline-text").children(segment.text)
+  )
+})
+
+const Waveform = SessionPageDef.fragment((h, levels: ReadonlyArray<number>) => {
+  const padded = [...Array.from({ length: Math.max(0, BARS - levels.length) }, () => 0), ...levels.slice(-BARS)]
+  return h.div.class("waveform").attr("aria-hidden", "true").children(
+    padded.map((level, index) =>
+      h.span.key(String(index)).attr("style", `--level: ${Math.max(0.06, level).toFixed(3)}`)
+    )
+  )
+})
+
+// The big button for open discussion, and the same controls inline on a
+// question card when the team answers it.
+const Recorder_ = SessionPageDef.fragment((h, model: Model, target: string, label: string, compact: boolean) => {
+  const recording = model.recording?.target === target ? model.recording : null
+  const transcribing = model.transcribing === target
+  const otherBusy = (model.recording !== null && recording === null) || (model.transcribing !== null && !transcribing)
+  if (transcribing) {
+    return h.div.class("recorder", compact && "compact", "transcribing").children(
+      h.span.class("record-button working").children(h.span.class("spinner light")),
+      h.div.class("recorder-text").children(
+        h.strong("Transcribing with Hex…"),
+        h.span.class("muted small").children("Parakeet runs locally on this Mac")
+      )
+    )
+  }
+  if (recording) {
+    return h.div.class("recorder", compact && "compact", "live").children(
+      h.button.class("record-button stop").attrs({ type: "button", "aria-label": "Stop recording" })
+        .disabled(!recording.live)
+        .on("click", SessionPageMessage.ClickedStopRecording()).children(StopIcon(h)),
+      h.div.class("recorder-live").children(
+        Waveform(h, model.levels),
+        h.div.class("recorder-row").children(
+          h.span.class("rec-dot"),
+          h.span.class("timer").children(recording.live ? duration(model.elapsedMs) : "Asking for the microphone…"),
+          h.button.class("link").attr("type", "button").on("click", SessionPageMessage.ClickedCancelRecording()).children(
+            "Discard"
+          )
+        )
+      )
+    )
+  }
+  return h.div.class("recorder", compact && "compact").children(
+    h.button.class("record-button").attrs({ type: "button", "aria-label": label }).disabled(otherBusy)
+      .on("click", SessionPageMessage.ClickedRecord({ target })).children(MicIcon(h)),
+    h.div.class("recorder-text").children(
+      h.strong(label),
+      !compact && h.span.class("muted small").children("Press the button or the space bar, then just talk.")
+    )
+  )
+})
+
+const NoteComposer = SessionPageDef.fragment((h, model: Model, target: string, placeholder: string) =>
+  model.composing === target
+    ? h.form.class("note-composer").on("submit", SessionPageMessage.SubmittedNote()).children(
+      h.textarea.attrs({ rows: "3", placeholder, "aria-label": placeholder }).value(model.note)
+        .on("input", ({ value }) => SessionPageMessage.UpdatedNote({ text: value }))
+        .on("keydown", ({ ctrl, key, meta }) => (ctrl || meta) && key === "Enter" ? SessionPageMessage.SubmittedNote() : undefined, {
+          preventDefault: true
+        }),
+      h.div.class("note-actions").children(
+        h.button.class("button small").attr("type", "button").on("click", SessionPageMessage.ClickedCancelNote()).children("Cancel"),
+        h.button.class("button small primary").attr("type", "submit").disabled(model.note.trim() === "").children("Add")
+      )
+    )
+    : null)
+
+const DiscussionStage = SessionPageDef.fragment((h, model: Model, session: Session) =>
+  h.section.class("card stage").children(
+    h.div.class("stage-intro").children(
+      h.p.class("eyebrow").children("Open discussion"),
+      h.h2.class("stage-title").children(
+        session.transcript.some((s) => s.kind === "discussion")
+          ? "Anything else to add?"
+          : "Start by talking about the ticket."
+      ),
+      h.p.class("muted").children(
+        "What is it for, who asked for it, what do you already know? Then let Claude grill you."
+      )
+    ),
+    Recorder_(h, model, DISCUSSION, "Record discussion", false),
+    model.composing === DISCUSSION
+      ? NoteComposer(h, model, DISCUSSION, "Type what was said…")
+      : h.button.class("link small").attr("type", "button").on("click", SessionPageMessage.ClickedType({ target: DISCUSSION }))
+        .children("or type a note")
+  ))
+
+const AgentWorking = SessionPageDef.fragment((h, title: string, activity: ReadonlyArray<string>) =>
+  h.div.class("card agent-working").attr("aria-live", "polite").children(
+    h.div.class("agent-orb").attr("aria-hidden", "true"),
+    h.div.children(
+      h.strong(title),
+      h.ul.class("activity").children(
+        activity.length === 0
+          ? h.li.class("muted").children("Getting started…")
+          : activity.slice(-4).map((line, index, all) =>
+            h.li.key(`${line}-${index}`).class(index === all.length - 1 && "current").children(line)
+          )
+      )
+    )
+  ))
+
+const GrillPrompt = SessionPageDef.fragment((h, session: Session, openCount: number) => {
+  const started = session.questions.length > 0
+  if (started && openCount > 0) return null
+  return h.div.class("card grill-prompt").children(
+    h.div.children(
+      h.strong(started ? "All questions handled." : "Ready when you are."),
+      h.p.class("muted small").children(
+        started
+          ? "Ask for another round, or write the refined ticket below."
+          : "Claude reads the issue and what you said, explores the code, and asks what's unclear."
+      )
+    ),
+    h.button.class("button primary").attr("type", "button").on("click", SessionPageMessage.ClickedGrill()).children(
+      SparkIcon(h),
+      started ? "Another round" : "Grill us"
+    )
+  )
+})
+
+const editorLink = (session: Session, path: string, line: number | null) =>
+  `vscode://file${session.repoPath.replace(/\/$/, "")}/${path}${line !== null ? `:${line}` : ""}`
+
+const QuestionCard = SessionPageDef.fragment((h, model: Model, session: Session, question: Question, number: number) => {
+  const answers = session.transcript.filter((s) => s.questionId === question.id)
+  return h.article.key(question.id).class("card question", question.status).children(
+    h.div.class("question-number").children(String(number)),
+    h.div.class("question-body").children(
+      h.p.class("question-text").children(Inline(h, question.text)),
+      h.p.class("question-why").children(Inline(h, question.why)),
+      question.codeRefs.length > 0 &&
+        h.ul.class("code-refs").children(
+          question.codeRefs.map((ref, index) =>
+            h.li.key(String(index)).children(
+              h.a.class("code-ref").attrs({ href: editorLink(session, ref.path, ref.line), title: ref.note }).children(
+                h.code(`${ref.path}${ref.line !== null ? `:${ref.line}` : ""}`)
+              ),
+              h.span.class("code-note").children(ref.note)
+            )
+          )
+        ),
+      answers.length > 0 &&
+        h.div.class("answers").children(
+          answers.map((answer) => h.blockquote.key(answer.id).children(answer.text))
+        ),
+      question.status === "skipped"
+        ? h.p.class("muted small").children("Skipped")
+        : h.div.class("question-actions").children(
+          Recorder_(h, model, question.id, answers.length > 0 ? "Add to the answer" : "Answer out loud", true),
+          model.composing === question.id
+            ? NoteComposer(h, model, question.id, "Type the answer…")
+            : model.recording?.target !== question.id && model.transcribing !== question.id &&
+              h.div.class("question-links").children(
+                h.button.class("link small").attr("type", "button").on("click", SessionPageMessage.ClickedType({ target: question.id }))
+                  .children("Type instead"),
+                question.status === "open" &&
+                  h.button.class("link small").attr("type", "button").on("click", SessionPageMessage.ClickedSkip({ questionId: question.id }))
+                    .children("Skip")
+              )
+        )
+    )
+  )
+})
+
+const DraftSection = SessionPageDef.fragment((h, model: Model, session: Session, busy: boolean) => {
+  const drafting = session.agent.status === "drafting"
+  const canDraft = session.transcript.length > 0
+  return h.section.class("draft").children(
+    h.div.class("section-head").children(
+      h.h2.class("section-title").children("Refined ticket"),
+      session.publishedAt !== null && h.span.class("pill pill-ok").children(`Published ${relativeTime(session.publishedAt)}`)
+    ),
+    drafting
+      ? AgentWorking(h, "Claude is writing the ticket…", session.agent.activity)
+      : session.draft === null
+      ? h.div.class("card grill-prompt").children(
+        h.div.children(
+          h.strong("Turn the conversation into a ticket."),
+          h.p.class("muted small").children(
+            `Written in ${session.language === "nl" ? "Dutch" : "English"}, with scope, acceptance criteria and technical notes.`
+          )
+        ),
+        h.button.class("button").attr("type", "button").disabled(!canDraft || busy)
+          .on("click", SessionPageMessage.ClickedDraft()).children("Write the ticket")
+      )
+      : model.editing !== null
+      ? DraftEditor(h, model.editing)
+      : h.article.class("card draft-card").children(
+        h.h3.class("draft-title").children(session.draft.title),
+        Markdown(h, session.draft.description),
+        h.div.class("draft-actions").children(
+          h.button.class("button").attr("type", "button").on("click", SessionPageMessage.ClickedEditDraft({ draft: session.draft }))
+            .children("Edit"),
+          h.button.class("button").attr("type", "button").disabled(busy).on("click", SessionPageMessage.ClickedDraft()).children(
+            "Rewrite"
+          ),
+          h.span.class("spacer"),
+          model.confirmPublish
+            ? h.div.class("confirm").children(
+              h.span.class("small").children("Replace the issue description on GitLab?"),
+              h.button.class("button small").attr("type", "button").on("click", SessionPageMessage.ClickedCancelPublish()).children(
+                "Cancel"
+              ),
+              h.button.class("button small primary").attr("type", "button").disabled(h.isRunning(RunAction))
+                .on("click", SessionPageMessage.ClickedConfirmPublish()).children("Publish")
+            )
+            : h.button.class("button primary").attr("type", "button").on("click", SessionPageMessage.ClickedPublish()).children(
+              session.publishedAt === null ? "Publish to GitLab" : "Publish again"
+            )
+        ),
+        h.p.class("muted small").children(
+          "Publishing replaces the issue's title and description and adds the full transcript as a comment."
+        )
+      )
+  )
+})
+
+const DraftEditor = SessionPageDef.fragment((h, draft: Draft) =>
+  h.form.class("card draft-editor").on("submit", SessionPageMessage.ClickedSaveDraft()).children(
+    h.input.class("draft-title-input").attrs({ type: "text", "aria-label": "Title" }).value(draft.title)
+      .on("input", ({ value }) => SessionPageMessage.UpdatedDraftTitle({ title: value })),
+    h.textarea.class("draft-body-input").attrs({ rows: "22", "aria-label": "Description", spellcheck: "true" })
+      .value(draft.description).on("input", ({ value }) => SessionPageMessage.UpdatedDraftBody({ description: value })),
+    h.div.class("draft-actions").children(
+      h.button.class("button").attr("type", "button").on("click", SessionPageMessage.ClickedCancelEdit()).children("Cancel"),
+      h.button.class("button primary").attr("type", "submit").children("Save")
+    )
+  ))
+
+const HtmlSubscriptionSpace = HtmlSubscription.onDocument(
+  "keydown",
+  ({ defaultPrevented, editable, key, repeat }) =>
+    key === " " && !repeat && !defaultPrevented && !editable ? SessionPageMessage.PressedSpace() : undefined,
+  { preventDefault: true }
+)
+
+
+export const SessionPageNoDeps = SessionPageDef.make({
+  init: () => ({
+    recording: null,
+    levels: [],
+    elapsedMs: 0,
+    transcribing: null,
+    composing: null,
+    note: "",
+    editing: null,
+    confirmPublish: false,
+    issueOpen: false,
+    error: null
+  }),
+  update: {
+    ClickedRecord: ($, { target }) => $.combine(startRecording(target)),
+    SucceededStartRecording: ($) =>
+      $.evolve({ recording: (r) => (r === null ? null : { target: r.target, live: true }) }),
+    FailedStartRecording: ($, { message }) => $.evolve({ recording: null, error: message }),
+    MeasuredLevel: ($, { elapsedMs, level }) =>
+      $.evolve({ levels: (levels) => [...levels, level].slice(-BARS), elapsedMs }),
+    ClickedStopRecording: ($) => $.combine(stopRecording),
+    ClickedCancelRecording: ($) => $.evolve({ recording: null, levels: [] }).run(CancelRecording.make()),
+    SucceededTranscribe: ($) => $.evolve({ transcribing: null, levels: [] }),
+    FailedTranscribe: ($, { message }) => $.evolve({ transcribing: null, levels: [], error: message }),
+    ClickedType: ($, { target }) => $.evolve({ composing: target, note: "" }),
+    UpdatedNote: ($, { text }) => $.evolve({ note: text }),
+    SubmittedNote: ($) =>
+      $.model.composing === null || $.model.note.trim() === ""
+        ? $.model
+        : $.evolve({ composing: null, note: "" }).run(
+          run($.props.id, ApiAction.AddNote({ text: $.model.note.trim(), questionId: questionIdOf($.model.composing) }))
+        ),
+    ClickedCancelNote: ($) => $.evolve({ composing: null, note: "" }),
+    ClickedGrill: ($) => $.evolve({ error: null }).run(run($.props.id, ApiAction.Grill())),
+    ClickedSkip: ($, { questionId }) => $.run(run($.props.id, ApiAction.Skip({ questionId }))),
+    ToggledLanguage: ($, { language }) => $.run(run($.props.id, ApiAction.ChangeLanguage({ language }))),
+    ClickedDraft: ($) => $.evolve({ error: null, editing: null }).run(run($.props.id, ApiAction.Draft())),
+    ClickedEditDraft: ($, { draft }) => $.evolve({ editing: draft, confirmPublish: false }),
+    UpdatedDraftTitle: ($, { title }) =>
+      $.evolve({ editing: (d) => (d === null ? null : { title, description: d.description }) }),
+    UpdatedDraftBody: ($, { description }) =>
+      $.evolve({ editing: (d) => (d === null ? null : { title: d.title, description }) }),
+    ClickedSaveDraft: ($) =>
+      $.model.editing === null
+        ? $.model
+        : $.evolve({ editing: null }).run(run($.props.id, ApiAction.SaveDraft({ draft: $.model.editing }))),
+    ClickedCancelEdit: ($) => $.evolve({ editing: null }),
+    ClickedPublish: ($) => $.evolve({ confirmPublish: true }),
+    ClickedConfirmPublish: ($) => $.evolve({ confirmPublish: false }).run(run($.props.id, ApiAction.Publish())),
+    ClickedCancelPublish: ($) => $.evolve({ confirmPublish: false }),
+    ToggledIssue: ($, { open }) => $.evolve({ issueOpen: open }),
+    SucceededRunAction: ($) => $.model,
+    FailedRunAction: ($, { message }) => $.evolve({ error: message }),
+    ClickedDismissError: ($) => $.evolve({ error: null }),
+    // Space starts and stops the discussion recording, unless someone is typing.
+    PressedSpace: ($) => {
+      const session = sessionOf($)
+      if (session === null || $.model.composing !== null || $.model.editing !== null) return $.model
+      if ($.model.recording !== null) return $.combine(stopRecording)
+      // Space answers the first open question, or records discussion.
+      const firstOpen = session.questions.find((q) => q.status === "open")
+      return $.combine(startRecording(firstOpen?.id ?? DISCUSSION))
+    }
+  },
+  subscriptions: ({ model }) => [
+    model.recording !== null && model.recording.live &&
+    Subscription.make("levels", model.recording.target, () =>
+      Stream.unwrap(Effect.gen(function*() {
+        const recorder = yield* Recorder
+        return recorder.levels
+      })).pipe(
+        Stream.map(({ elapsedMs, level }) => SessionPageMessage.MeasuredLevel({ elapsedMs, level }))
+      )),
+    model.composing === null && model.editing === null &&
+    HtmlSubscriptionSpace
+  ],
+  head: ({ props, queries }) => [
+    Head.title(AsyncResult.isSuccess(queries.session) ? queries.session.value.issue.title : `Session ${props.id}`)
+  ],
+  view
+})
+
+export const SessionPage = SessionPageNoDeps.pipe(
+  Component.provide(
+    Layer.mergeAll(StartRecording.layer, StopAndTranscribe.layer, CancelRecording.layer, RunAction.layer, GetSession.layer).pipe(
+      Layer.provide(Api.layer)
+    )
+  )
+)
