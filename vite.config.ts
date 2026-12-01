@@ -16,11 +16,16 @@ const api = (): Plugin => ({
   }
 })
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ isSsrBuild, mode }) => {
   // Make .env visible to the server code, not only to import.meta.env.
   Object.assign(process.env, loadEnv(mode, process.cwd(), ""), process.env)
   return {
     plugins: [api()],
+    // `pnpm build`: the UI into dist/client, and server/main.ts into
+    // dist/server for the installed `refinements` command. Everything is
+    // bundled except the Agent SDK, which brings Claude's native binary.
+    build: { outDir: isSsrBuild ? "dist/server" : "dist/client", emptyOutDir: true },
+    ssr: { noExternal: true, external: ["@anthropic-ai/claude-agent-sdk"] },
     server: {
 	    allowedHosts: ["avisi-refinement.exe.xyz"],
 	    port: Number(process.env.PORT ?? 5180), host: process.env.HOST ?? "localhost" }

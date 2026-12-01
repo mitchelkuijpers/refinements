@@ -4,9 +4,23 @@
   "version": "0.1.0",
   "description": "Voice-driven ticket refinement: talk about a GitLab issue, get grilled by Claude with the source code, publish the refined ticket.",
   "type": "module",
+  "bin": {
+    "refinements": "bin/refinements.js"
+  },
+  "files": [
+    "bin",
+    "dist",
+    ".env.example"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
   "packageManager": "pnpm@12.23.0",
   "scripts": {
     "dev": "vite",
+    "build": "vite build && vite build --ssr server/main.ts",
+    "start": "node bin/refinements.js",
+    "prepack": "pnpm build",
     "typecheck": "tsc --noEmit",
     "verify:explanations": "node scripts/verify-explanations.ts"
   },
@@ -17,13 +31,13 @@
     "#components/*": "./src/components/*.ts"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.332",
-    "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@main",
-    "@effect/ui-kit": "https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@main",
-    "effect": "^4.1.7"
+    "@anthropic-ai/claude-agent-sdk": "^0.3.332"
   },
   "devDependencies": {
+    "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@main",
+    "@effect/ui-kit": "https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@main",
     "@types/node": "^25.0.0",
+    "effect": "^4.1.7",
     "playwright": "1.65.1",
     "typescript": "^7.0.2",
     "vite": "^8.4.0"

@@ -23,7 +23,17 @@ To try it without tokens, run `DEMO=1 pnpm dev`: a small fake GitLab with exampl
 
 Every round resumes the same agent session, so what Claude learned about the code in round one is still there in round five.
 
-## Run it (on the Mac with Hex)
+## Install it (on the Mac with Hex)
+
+```sh
+pnpm pack                                   # builds refinements-<version>.tgz
+npm install -g ./refinements-0.1.0.tgz      # on the Mac; needs Node 22.12+
+refinements                                 # http://localhost:5180, opens the browser
+```
+
+The first run creates `~/.config/refinements/.env` from `.env.example`: set `GITLAB_TOKEN` there and start it again. Sessions and project checkouts go to `~/.local/share/refinements`. `refinements --demo` runs it without GitLab or Claude (its sessions are kept apart), and `refinements --help` lists the options.
+
+## Develop it
 
 ```sh
 mise install           # Node 26 and pnpm, from mise.toml
@@ -39,6 +49,7 @@ Without mise: Node 26 and pnpm, then `pnpm install`, `cp .env.example .env` and 
 ## Layout
 
 - `server/`: the JSON API, mounted on Vite's dev server (one process, one port)
+  - `main.ts`: the installed `refinements` command: serves the build from `pnpm build` and the same API, without Vite
   - `api.ts`: routes; agent runs are asynchronous and the UI polls while they run
   - `agent.ts`: the grilling and drafting prompts, plus the transcript comment
   - `hex.ts`: `hex transcribe <file>` (WebM/Opus straight from the browser)
