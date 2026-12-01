@@ -10,13 +10,10 @@ import { AsyncResult } from "effect/reactivity"
 import { failureMessage, LanguageToggle } from "../components/Bits.ts"
 import { AppRoute } from "../routes.ts"
 
-// Step two: which ticket? The issues with the refinement label, with what
-// blocks them. "Help me pick" asks Claude for an order.
-
 const AppNavigation = Router.navigable(AppRoute)
 
 export const RepoPageMessage = UiSchema.TaggedEnum({
-  ClickedIssue: { iid: Schema.Number },
+  ClickedIssue: { iid: Schema.Finite },
   ToggledLanguage: { language: Language },
   ClickedHelp: {},
   SucceededTriage: { triage: Triage },
@@ -64,7 +61,6 @@ interface Row {
   readonly note: string
 }
 
-// GitLab's blockers always win; Claude's read fills in the rest and the order.
 const rows = (backlog: Backlog, triage: Triage | null): ReadonlyArray<Row> => {
   const byIid = new Map(triage?.issues.map((t, index) => [t.iid, { ...t, index }]) ?? [])
   const rank = (row: Row) => {

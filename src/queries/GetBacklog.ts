@@ -4,7 +4,6 @@ import { Api } from "#services/Api"
 import { Query } from "@effect/ui"
 import { Effect, Schema } from "effect"
 
-// Tagged with the sessions, so publishing or starting one refreshes it.
 export class GetBacklog extends Query.Service<GetBacklog>()("refinements/GetBacklog", {
   args: { project: Schema.String },
   success: Backlog,

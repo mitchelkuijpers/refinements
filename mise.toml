@@ -20,5 +20,5 @@ run = "pnpm dev"
 env = { DEMO = "1" }
 
 [tasks.check]
-description = "Typecheck and verify every explanation fixture"
-run = ["pnpm typecheck", "pnpm verify:explanations"]
+description = "Typecheck, lint and verify every explanation fixture"
+run = ["pnpm typecheck", "pnpm lint", "pnpm verify:explanations"]

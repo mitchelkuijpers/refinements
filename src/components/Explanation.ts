@@ -1,9 +1,3 @@
-// Claude's explanation for a question is freeform HTML. It is shown in an
-// iframe with `sandbox="allow-scripts"` and no `allow-same-origin`, so its
-// scripts run in an opaque origin: they can't read the app, its cookies or
-// its API. The CSP below also blocks every network request except the two
-// libraries we load for it (Mermaid and Chart.js) and the fonts.
-
 const MERMAID = "https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js"
 const CHART = "https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"
 const FONTS = "https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500&display=swap"
@@ -16,7 +10,6 @@ const CSP = [
   "img-src data:"
 ].join("; ")
 
-// The Avisi tokens, light and dark, matching the app around the frame.
 const STYLE = `
 :root {
   --panel: #f6f8f8; --ink: #1a1919; --muted: #5a6476; --line: #dfe3e6;
@@ -102,8 +95,6 @@ pre .add { background: var(--accent-soft); display: inline-block; width: 100%; }
 pre .del { background: var(--bad-soft); display: inline-block; width: 100%; text-decoration: line-through; text-decoration-color: color-mix(in oklab, var(--bad) 50%, transparent); }
 `
 
-// Each setup script is its own block, so its names can't clash with
-// the ones in Claude's scripts.
 const MERMAID_INIT = `
 <script>{
   const css = getComputedStyle(document.documentElement)
@@ -145,8 +136,6 @@ const CHART_INIT = `
   })
 }</script>`
 
-// The frame tells the app how tall its content is, and about errors and
-// blocked requests, through postMessage: the only channel out of the sandbox.
 const REPORT = `
 <script>{
   const send = (message) => parent.postMessage({ source: "explanation", ...message }, "*")
@@ -177,9 +166,6 @@ const isReport = (data: unknown): data is ExplanationReport =>
     (((data as { kind?: unknown }).kind === "error" || (data as { kind?: unknown }).kind === "blocked") &&
       typeof (data as { message?: unknown }).message === "string"))
 
-// Sizes each explanation frame to its content; CSS caps the height, and past
-// that the frame scrolls. Each report is also fired as an "explanation" event
-// on its frame, so the gallery and the checks can listen.
 export const followExplanationFrames = () =>
   window.addEventListener("message", (event) => {
     if (!isReport(event.data)) return

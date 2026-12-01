@@ -1,16 +1,13 @@
 import { Query } from "@effect/ui"
 import { Schema } from "effect"
 
-// One refinement session: a GitLab issue, everything the team said about it,
-// the questions Claude asked, and the refined ticket it drafted.
-
 export const Language = Schema.Literals(["nl", "en"])
 export type Language = typeof Language.Type
 
 export const Issue = Schema.Struct({
   webUrl: Schema.String,
   projectPath: Schema.String,
-  iid: Schema.Number,
+  iid: Schema.Finite,
   title: Schema.String,
   description: Schema.String,
   labels: Schema.Array(Schema.String),
@@ -28,13 +25,13 @@ export const Segment = Schema.Struct({
   kind: SegmentKind,
   questionId: Schema.NullOr(Schema.String),
   text: Schema.String,
-  durationMs: Schema.Number
+  durationMs: Schema.Finite
 })
 export type Segment = typeof Segment.Type
 
 export const CodeRef = Schema.Struct({
   path: Schema.String,
-  line: Schema.NullOr(Schema.Number),
+  line: Schema.NullOr(Schema.Finite),
   note: Schema.String
 })
 export type CodeRef = typeof CodeRef.Type
@@ -44,12 +41,10 @@ export type QuestionStatus = typeof QuestionStatus.Type
 
 export const Question = Schema.Struct({
   id: Schema.String,
-  round: Schema.Number,
+  round: Schema.Finite,
   text: Schema.String,
   why: Schema.String,
   codeRefs: Schema.Array(CodeRef),
-  // Optional HTML from Claude (a table, diagram or chart) that explains the
-  // question. Rendered in a sandboxed frame, never in the page itself.
   explanation: Schema.optionalKey(Schema.NullOr(Schema.String)),
   status: QuestionStatus
 })
@@ -60,10 +55,9 @@ export type AgentStatus = typeof AgentStatus.Type
 
 export const Agent = Schema.Struct({
   status: AgentStatus,
-  // What the agent is doing right now, e.g. "Reading src/orders/cancel.ts".
   activity: Schema.Array(Schema.String),
   error: Schema.NullOr(Schema.String),
-  readiness: Schema.Number,
+  readiness: Schema.Finite,
   readinessNote: Schema.String
 })
 export type Agent = typeof Agent.Type
@@ -94,9 +88,9 @@ export const SessionSummary = Schema.Struct({
   updatedAt: Schema.String,
   title: Schema.String,
   reference: Schema.String,
-  questions: Schema.Number,
-  answered: Schema.Number,
-  readiness: Schema.Number,
+  questions: Schema.Finite,
+  answered: Schema.Finite,
+  readiness: Schema.Finite,
   publishedAt: Schema.NullOr(Schema.String)
 })
 export type SessionSummary = typeof SessionSummary.Type
@@ -109,7 +103,7 @@ export const Config = Schema.Struct({
 })
 export type Config = typeof Config.Type
 
-export class ApiError extends Schema.TaggedError<ApiError>()("ApiError", {
+export class ApiError extends Schema.TaggedError<ApiError, { readonly brand: unique symbol }>()("ApiError", {
   message: Schema.String
 }) {}
 

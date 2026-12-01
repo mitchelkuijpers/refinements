@@ -1,12 +1,3 @@
-// Renders every explanation fixture in dark and light and checks it:
-// - no script errors, and nothing blocked unless the fixture expects it
-// - the panel fits the content, or scrolls when it's taller than the cap
-// - nothing sticks out sideways
-// - Mermaid drew its diagram, Chart.js drew its chart
-// Screenshots go to test-results/explanations/.
-//
-//   pnpm verify:explanations             starts its own Vite
-//   BASE_URL=http://localhost:5180 pnpm verify:explanations
 import { mkdir, rm } from "node:fs/promises"
 import { chromium, type Frame } from "playwright"
 import { createServer, type ViteDevServer } from "vite"
@@ -32,7 +23,6 @@ for (const scheme of ["dark", "light"] as const) {
   page.on("pageerror", (e) => failures.push(`${scheme}: gallery error: ${e.message}`))
   await page.goto(`${base}/explanations.html`, { waitUntil: "networkidle" })
 
-  // Every frame reports a height once it has laid out.
   await page.waitForFunction(
     (count) => Object.values((window as any).explanationResults).filter((r: any) => r.height !== null).length === count,
     fixtures.length,
@@ -58,7 +48,6 @@ for (const scheme of ["dark", "light"] as const) {
         return canvas !== null && (window as any).Chart?.getChart(canvas) !== undefined && canvas.height > 0
       }, null, { timeout: 10_000 }).catch(() => problems.push("no Chart.js chart"))
     }
-    // Let late layout (fonts, diagrams) settle and report its height.
     await page.waitForTimeout(400)
 
     const result = await page.evaluate((name) => (window as any).explanationResults[name], fixture.name)
