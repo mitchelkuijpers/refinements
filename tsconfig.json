@@ -1,10 +1,17 @@
 {
+  "$schema": "./node_modules/@effect/tsgo/schema.json",
   "compilerOptions": {
     "target": "ES2023",
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
-    "types": ["node"],
+    "lib": [
+      "ES2023",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "types": [
+      "node"
+    ],
     "strict": true,
     "exactOptionalPropertyTypes": true,
     "noUncheckedIndexedAccess": true,
@@ -12,7 +19,31 @@
     "rewriteRelativeImportExtensions": true,
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
-    "noEmit": true
+    "noEmit": true,
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        "allowedUnstableApis": [
+          "effect/http",
+          "effect/http-api",
+          "effect/process",
+          "effect/cli",
+          "effect/FileSystem",
+          "effect/Path",
+          "effect/ConfigProvider#fromDotEnv",
+          "effect/reactivity",
+          "@effect/platform-node"
+        ],
+        "allowedExperimentalApis": [
+          "@effect/ui"
+        ]
+      }
+    ]
   },
-  "include": ["src", "server", "scripts", "vite.config.ts"]
+  "include": [
+    "src",
+    "server",
+    "scripts",
+    "vite.config.ts"
+  ]
 }

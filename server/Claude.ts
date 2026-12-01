@@ -1,34 +1,55 @@
-import { query, type Options } from "@anthropic-ai/claude-agent-sdk"
-import path from "node:path"
-import { demo } from "./demo.ts"
-import type { CodeRef, Draft, Issue, Language, Session } from "../src/domain/Session.ts"
+import { type Options, query, type SDKMessage } from "@anthropic-ai/claude-agent-sdk"
+import { Config, Context, Effect, Layer, Path, Schema, Stream } from "effect"
+import { ClaudeError } from "../src/domain/Api.ts"
+import { Triage } from "../src/domain/Project.ts"
+import { CodeRef, Draft, type Issue, type Language, type Session } from "../src/domain/Session.ts"
+import { DemoMode } from "./Demo.ts"
+import type { StoredSession } from "./SessionStore.ts"
 
 // The grilling agent is Claude Code running read-only in the project's
 // checkout. Every round resumes the same agent session, so what it learned
 // about the code in round one is still there in round five.
 
-const model = () => process.env.CLAUDE_MODEL ?? "claude-opus-5-5"
+// One round of questions, as Claude answers it (see GRILL_SCHEMA).
+export const GrillOutput = Schema.Struct({
+  questions: Schema.Array(Schema.Struct({
+    question: Schema.String,
+    why: Schema.String,
+    codeRefs: Schema.Array(CodeRef),
+    explanation: Schema.NullOr(Schema.String)
+  })),
+  readiness: Schema.Finite,
+  readinessNote: Schema.String
+})
+export type GrillOutput = typeof GrillOutput.Type
+
+// "Help me pick": the waiting issues, without the code.
+export interface TriageInput {
+  readonly issue: Issue
+  readonly blockedBy: ReadonlyArray<string>
+}
+
+// What the agent is doing right now, e.g. "Reading src/orders/cancel.ts".
+export type OnActivity = (line: string) => Effect.Effect<void>
+
+export interface AgentRun<A> {
+  readonly output: A
+  readonly agentSessionId: string | undefined
+}
+
+export class Claude extends Context.Service<Claude, {
+  readonly grill: (session: StoredSession, onActivity: OnActivity) => Effect.Effect<AgentRun<GrillOutput>, ClaudeError>
+  readonly draft: (session: StoredSession, onActivity: OnActivity) => Effect.Effect<AgentRun<Draft>, ClaudeError>
+  readonly triage: (inputs: ReadonlyArray<TriageInput>, language: Language) => Effect.Effect<Triage, ClaudeError>
+}>()("refinements/Claude") {
+  // DEMO=1 swaps in a scripted Claude (server/ClaudeFake.ts).
+  static readonly layer = Layer.unwrap(Effect.gen(function*() {
+    if (yield* DemoMode) return (yield* Effect.promise(() => import("./ClaudeFake.ts"))).layer
+    return layerLive
+  }))
+}
 
 const languageName = (language: Language) => (language === "nl" ? "Dutch" : "English")
-
-export interface AgentState {
-  readonly agentSessionId?: string | undefined
-  // How many transcript segments the agent has already been shown.
-  readonly agentCursor?: number | undefined
-}
-
-export type StoredSession = Session & AgentState
-
-export interface GrillResult {
-  readonly questions: ReadonlyArray<{
-    question: string
-    why: string
-    codeRefs: ReadonlyArray<CodeRef>
-    explanation: string | null
-  }>
-  readonly readiness: number
-  readonly readinessNote: string
-}
 
 const GRILL_SCHEMA = {
   type: "object",
@@ -194,15 +215,7 @@ goal and context, scope, out of scope, acceptance criteria as a task list
 made; anything still undecided goes under open questions. Be concise. Don't
 include the transcript; it is attached separately.`
 
-interface RunOptions {
-  readonly session: StoredSession
-  readonly prompt: string
-  readonly schema: Record<string, unknown>
-  readonly resume: string | undefined
-  readonly onActivity: (line: string) => void
-}
-
-const describeTool = (name: string, input: Record<string, unknown>, cwd: string) => {
+const describeTool = (path: Path.Path, cwd: string, name: string, input: Record<string, unknown>) => {
   const rel = (p: unknown) => (typeof p === "string" ? path.relative(cwd, path.resolve(cwd, p)) || "." : "")
   switch (name) {
     case "Read":
@@ -217,107 +230,6 @@ const describeTool = (name: string, input: Record<string, unknown>, cwd: string)
     default:
       return `Using ${name}`
   }
-}
-
-const runAgent = async ({ onActivity, prompt, resume, schema, session }: RunOptions) => {
-  const options: Options = {
-    cwd: session.repoPath,
-    model: model(),
-    tools: ["Read", "Grep", "Glob"],
-    allowedTools: ["Read", "Grep", "Glob"],
-    permissionMode: "dontAsk",
-    // Pick up the project's CLAUDE.md, but not the developer's own settings.
-    settingSources: ["project"],
-    systemPrompt: { type: "preset", preset: "claude_code", append: systemAppend(session.language) },
-    outputFormat: { type: "json_schema", schema },
-    maxTurns: 60,
-    ...(resume ? { resume } : {})
-  }
-  let agentSessionId: string | undefined
-  for await (const message of query({ prompt, options })) {
-    if ("session_id" in message && typeof message.session_id === "string") agentSessionId = message.session_id
-    if (message.type === "assistant") {
-      for (const block of message.message.content) {
-        if (block.type === "tool_use") {
-          onActivity(describeTool(block.name, block.input as Record<string, unknown>, session.repoPath))
-        }
-      }
-    }
-    if (message.type === "result") {
-      if (message.subtype !== "success") {
-        throw new Error(`The agent stopped: ${message.subtype}`)
-      }
-      if (message.structured_output === undefined) throw new Error("The agent gave no structured answer.")
-      return { output: message.structured_output, agentSessionId }
-    }
-  }
-  throw new Error("The agent ended without a result.")
-}
-
-// Resume the agent's session when there is one; if it's gone (another
-// machine, a cleared ~/.claude), start over with the full context.
-const withResume = async <A>(
-  session: StoredSession,
-  fresh: string,
-  resumed: string,
-  schema: Record<string, unknown>,
-  onActivity: (line: string) => void
-) => {
-  if (session.agentSessionId) {
-    try {
-      const result = await runAgent({ session, prompt: resumed, schema, resume: session.agentSessionId, onActivity })
-      return { output: result.output as A, agentSessionId: result.agentSessionId ?? session.agentSessionId }
-    } catch (error) {
-      onActivity("Starting a fresh agent session")
-      console.warn("[agent] resume failed, starting fresh:", (error as Error).message)
-    }
-  }
-  const result = await runAgent({ session, prompt: fresh, schema, resume: undefined, onActivity })
-  return { output: result.output as A, agentSessionId: result.agentSessionId }
-}
-
-export const grill = async (session: StoredSession, onActivity: (line: string) => void) =>
-  demo() ? (await import("./agent-fake.ts")).grill(session, onActivity) : withResume<GrillResult>(session, firstPrompt(session), nextPrompt(session), GRILL_SCHEMA, onActivity)
-
-export const draft = async (session: StoredSession, onActivity: (line: string) => void) =>
-  demo() ? (await import("./agent-fake.ts")).draft(session, onActivity) : withResume<Draft>(session, draftPrompt(session), draftPrompt(session), DRAFT_SCHEMA, onActivity)
-
-// The comment posted next to the refined description: every question with
-// its answers, then the free discussion, so nothing said in the room is lost.
-export const transcriptNote = (session: Session) => {
-  const nl = session.language === "nl"
-  const heading = nl ? "## Refinement-transcript" : "## Refinement transcript"
-  const date = new Date(session.createdAt).toISOString().slice(0, 10)
-  const discussion = session.transcript.filter((s) => s.kind === "discussion")
-  const questions = session.questions.map((q, i) => {
-    const answers = session.transcript.filter((s) => s.questionId === q.id).map((s) => `> ${s.text.replace(/\n/g, "\n> ")}`)
-    const status = q.status === "skipped" ? (nl ? "_overgeslagen_" : "_skipped_") : answers.join("\n>\n") || (nl ? "_geen antwoord_" : "_no answer_")
-    return `**${i + 1}. ${q.text}**\n\n${status}`
-  })
-  return [
-    heading,
-    "",
-    `<details><summary>${nl ? "Vragen en antwoorden" : "Questions and answers"} (${date})</summary>`,
-    "",
-    questions.join("\n\n") || "_—_",
-    "",
-    "</details>",
-    "",
-    `<details><summary>${nl ? "Vrije discussie" : "Open discussion"}</summary>`,
-    "",
-    discussion.map((s) => `> ${s.text.replace(/\n/g, "\n> ")}`).join("\n>\n") || "_—_",
-    "",
-    "</details>",
-    "",
-    `<sub>${nl ? "Opgesteld met" : "Drafted with"} Refinements · Claude</sub>`
-  ].join("\n")
-}
-
-// "Help me pick": one quick pass over the waiting issues, without the code,
-// for an order to take them in and a word on the ones that aren't ready.
-export interface TriageInput {
-  readonly issue: Issue
-  readonly blockedBy: ReadonlyArray<string>
 }
 
 const TRIAGE_SCHEMA = {
@@ -350,39 +262,133 @@ const TRIAGE_SCHEMA = {
   }
 } as const
 
-export const triage = async (inputs: ReadonlyArray<TriageInput>, language: Language) => {
-  if (demo()) return (await import("./agent-fake.ts")).triage(inputs, language)
-  const issues = inputs.map(({ blockedBy, issue }) => [
-    `## #${issue.iid} ${issue.title}`,
-    blockedBy.length > 0 ? `Blocked by (open): ${blockedBy.join(", ")}` : "No open blockers.",
-    issue.description.trim() || "(no description)",
-    ...issue.comments.map((c) => `> ${c.author}: ${c.body}`)
-  ].join("\n")).join("\n\n")
-  const prompt = `The team is about to refine tickets. These issues wait for refinement:
+const layerLive = Layer.effect(
+  Claude,
+  Effect.gen(function*() {
+    const path = yield* Path.Path
+    const model = yield* Config.String("CLAUDE_MODEL").pipe(Config.withDefault("claude-opus-5-5"))
+
+    // One agent run: the SDK's messages as a Stream, the tools it uses as
+    // activity, and its structured answer decoded with `schema`. Interrupting
+    // the fiber aborts the agent.
+    const run = <A>(
+      prompt: string,
+      options: Options,
+      schema: Schema.ConstraintDecoder<A>,
+      onMessage: (message: SDKMessage) => Effect.Effect<void>
+    ) =>
+      Effect.gen(function*() {
+        // The SDK takes a controller rather than a signal.
+        // @effect-diagnostics-next-line abortControllerInEffect:off
+        const abort = new AbortController()
+        yield* Effect.addFinalizer(() => Effect.sync(() => abort.abort()))
+        let agentSessionId: string | undefined
+        const result = yield* Stream.fromAsyncIterable(
+          query({ prompt, options: { ...options, model, abortController: abort } }),
+          (cause) => new ClaudeError({ message: cause instanceof Error ? cause.message : String(cause) })
+        ).pipe(
+          Stream.tap((message) => {
+            if ("session_id" in message && typeof message.session_id === "string") agentSessionId = message.session_id
+            return onMessage(message)
+          }),
+          Stream.filter((message) => message.type === "result"),
+          Stream.runHead
+        )
+        if (result._tag === "None") return yield* new ClaudeError({ message: "The agent ended without a result." })
+        const message = result.value
+        if (message.type !== "result") return yield* new ClaudeError({ message: "The agent ended without a result." })
+        if (message.subtype !== "success") return yield* new ClaudeError({ message: `The agent stopped: ${message.subtype}` })
+        const output = yield* Schema.decodeUnknownEffect(schema)(message.structured_output).pipe(
+          Effect.mapError(() => new ClaudeError({ message: "The agent gave no structured answer." }))
+        )
+        return { output, agentSessionId }
+      }).pipe(Effect.scoped)
+
+    const inCheckout = <A>(
+      session: StoredSession,
+      prompt: string,
+      jsonSchema: Record<string, unknown>,
+      schema: Schema.ConstraintDecoder<A>,
+      resume: string | undefined,
+      onActivity: OnActivity
+    ) =>
+      run(prompt, {
+        cwd: session.repoPath,
+        tools: ["Read", "Grep", "Glob"],
+        allowedTools: ["Read", "Grep", "Glob"],
+        permissionMode: "dontAsk",
+        // Pick up the project's CLAUDE.md, but not the developer's own settings.
+        settingSources: ["project"],
+        systemPrompt: { type: "preset", preset: "claude_code", append: systemAppend(session.language) },
+        outputFormat: { type: "json_schema", schema: jsonSchema },
+        maxTurns: 60,
+        ...(resume ? { resume } : {})
+      }, schema, (message) =>
+        message.type === "assistant"
+          ? Effect.forEach(
+            message.message.content.flatMap((block) => (block.type === "tool_use" ? [block] : [])),
+            (block) => onActivity(describeTool(path, session.repoPath, block.name, block.input as Record<string, unknown>)),
+            { discard: true }
+          )
+          : Effect.void)
+
+    // Resume the agent's session when there is one; if it's gone (another
+    // machine, a cleared ~/.claude), start over with the full context.
+    const withResume = <A>(
+      session: StoredSession,
+      fresh: string,
+      resumed: string,
+      jsonSchema: Record<string, unknown>,
+      schema: Schema.ConstraintDecoder<A>,
+      onActivity: OnActivity
+    ): Effect.Effect<AgentRun<A>, ClaudeError> => {
+      const start = inCheckout(session, fresh, jsonSchema, schema, undefined, onActivity)
+      if (!session.agentSessionId) return start
+      const agentSessionId = session.agentSessionId
+      return inCheckout(session, resumed, jsonSchema, schema, agentSessionId, onActivity).pipe(
+        Effect.map((result) => ({ ...result, agentSessionId: result.agentSessionId ?? agentSessionId })),
+        Effect.catch((error) =>
+          Effect.logWarning("Resuming the agent failed, starting fresh", error.message).pipe(
+            Effect.andThen(onActivity("Starting a fresh agent session")),
+            Effect.andThen(start)
+          )
+        )
+      )
+    }
+
+    return Claude.of({
+      grill: (session, onActivity) =>
+        withResume(session, firstPrompt(session), nextPrompt(session), GRILL_SCHEMA, GrillOutput, onActivity).pipe(
+          Effect.withSpan("Claude.grill")
+        ),
+      draft: (session, onActivity) =>
+        withResume(session, draftPrompt(session), draftPrompt(session), DRAFT_SCHEMA, Draft, onActivity).pipe(
+          Effect.withSpan("Claude.draft")
+        ),
+      triage: (inputs, language) => {
+        const issues = inputs.map(({ blockedBy, issue }) => [
+          `## #${issue.iid} ${issue.title}`,
+          blockedBy.length > 0 ? `Blocked by (open): ${blockedBy.join(", ")}` : "No open blockers.",
+          issue.description.trim() || "(no description)",
+          ...issue.comments.map((c) => `> ${c.author}: ${c.body}`)
+        ].join("\n")).join("\n\n")
+        const prompt = `The team is about to refine tickets. These issues wait for refinement:
 
 ${issues}
 
 Put them in the order to refine them and say for each one whether it's ready. Write the suggestion and notes in ${languageName(language)}.`
-  for await (const message of query({
-    prompt,
-    options: {
-      model: model(),
-      tools: [],
-      permissionMode: "dontAsk",
-      settingSources: [],
-      outputFormat: { type: "json_schema", schema: TRIAGE_SCHEMA },
-      maxTurns: 3
-    }
-  })) {
-    if (message.type === "result") {
-      if (message.subtype !== "success" || message.structured_output === undefined) {
-        throw new Error(`Claude couldn't sort the issues: ${message.subtype}`)
+        return run(prompt, {
+          tools: [],
+          permissionMode: "dontAsk",
+          settingSources: [],
+          outputFormat: { type: "json_schema", schema: TRIAGE_SCHEMA },
+          maxTurns: 3
+        }, Triage, () => Effect.void).pipe(
+          Effect.map((result) => result.output),
+          Effect.mapError((error) => new ClaudeError({ message: `Claude couldn't sort the issues: ${error.message}` })),
+          Effect.withSpan("Claude.triage")
+        )
       }
-      return message.structured_output as {
-        suggestion: string
-        issues: Array<{ iid: number; status: "ready" | "unclear" | "blocked" | "too-big"; note: string }>
-      }
-    }
-  }
-  throw new Error("Claude ended without an answer.")
-}
+    })
+  })
+)

@@ -49,14 +49,22 @@ Without mise: Node 26 and pnpm, then `pnpm install`, `cp .env.example .env` and 
 
 ## Layout
 
+Server and UI are both [Effect v4](https://effect.website/docs/v4/getting-started/installation). The server is a set of services composed with layers, and the API is one `HttpApi` definition that the server implements and the UI derives its client from.
+
 - `server/`: the JSON API, mounted on Vite's dev server (one process, one port)
-  - `main.ts`: the installed `refinements` command: serves the build from `pnpm build` and the same API, without Vite
-  - `api.ts`: routes; agent runs are asynchronous and the UI polls while they run
-  - `agent.ts`: the grilling and drafting prompts, plus the transcript comment
-  - `hex.ts`: `hex transcribe <file>` (WebM/Opus straight from the browser)
-  - `gitlab.ts`: issue fetch/update, comments, project checkout
-  - `store.ts`: sessions as JSON files in `data/sessions/`
+  - `main.ts`: the installed `refinements` command (an `effect/cli` command): serves the build from `pnpm build` and the same API, without Vite
+  - `Http.ts`: the API's handlers; `dev.ts` mounts them on Vite
+  - `Refinements.ts`: what a session does. Agent runs are fibers in the background, one per session, and the UI polls while they run
+  - `Claude.ts`: the grilling and drafting prompts and the Agent SDK run; `ClaudeFake.ts` is the scripted one for demo mode
+  - `Hex.ts`: `hex transcribe <file>` (WebM/Opus straight from the browser)
+  - `GitLab.ts`: issue fetch/update, comments, project checkout; `GitLabFake.ts` is the in-memory one for demo mode
+  - `SessionStore.ts`: sessions as JSON files in `data/sessions/`
+  - `TranscriptNote.ts`: the transcript comment posted when publishing
 - `src/`: the UI, built with [Effect UI](https://ui.effect.website)
-  - `domain/Session.ts`: the Schemas shared by server and UI
+  - `domain/Api.ts`: the API (routes, payloads, errors) shared by server and UI
+  - `domain/Session.ts`, `domain/Project.ts`: the Schemas shared by server and UI
   - `pages/HomePage.ts`, `pages/sessions/SessionPage.ts`
+  - `services/Api.ts`: the UI's client for the API
   - `services/Recorder.ts`: the microphone (MediaRecorder + level meter)
+
+`pnpm typecheck` runs TypeScript through [`@effect/tsgo`](https://github.com/Effect-TS/tsgo), which adds Effect's own diagnostics. For the same diagnostics in your editor, point it at `node_modules/.bin/effect-tsgo` as its TypeScript server (`effect-tsgo tsc --lsp --stdio`).

@@ -1,17 +1,13 @@
+import { Effect, Layer } from "effect"
+import type { Triage } from "../src/domain/Project.ts"
 import type { Draft, Language, Session } from "../src/domain/Session.ts"
-import type { GrillResult, TriageInput } from "./agent.ts"
+import { Claude, type GrillOutput, type OnActivity, type TriageInput } from "./Claude.ts"
 
 // Claude for DEMO=1: scripted questions, draft and triage, with a few
 // seconds of made-up activity so the loader shows, and no tokens spent.
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-
-const pretend = async (onActivity: (line: string) => void, lines: ReadonlyArray<string>) => {
-  for (const line of lines) {
-    onActivity(line)
-    await sleep(700)
-  }
-}
+const pretend = (onActivity: OnActivity, lines: ReadonlyArray<string>) =>
+  Effect.forEach(lines, (line) => onActivity(line).pipe(Effect.andThen(Effect.sleep("700 millis"))), { discard: true })
 
 const t = (language: Language, nl: string, en: string) => (language === "nl" ? nl : en)
 
@@ -22,16 +18,16 @@ const EXPLANATION = (language: Language) => `<h3>${t(language, "Wie mag een antw
 </div>
 <div class="flow"><span>${t(language, "Opgenomen", "Recorded")}</span><span>${t(language, "Uitgeschreven", "Transcribed")}</span><span class="good">${t(language, "Aangepast", "Edited")}</span><span>${t(language, "Gepubliceerd", "Published")}</span></div>`
 
-export const grill = async (session: Session, onActivity: (line: string) => void) => {
+const grill = (session: Session, onActivity: OnActivity) => Effect.gen(function*() {
   const { language } = session
   const round = Math.max(0, ...session.questions.map((q) => q.round)) + 1
-  await pretend(onActivity, [
+  yield* pretend(onActivity, [
     "Reading README.md",
     "Looking through the files",
     "Searching for “session” in src",
     round === 1 ? "Reading src/pages/sessions/SessionPage.ts" : "Reading server/api.ts"
   ])
-  const output: GrillResult = round === 1
+  const output: GrillOutput = round === 1
     ? {
       readiness: 35,
       readinessNote: t(language, "Doel is duidelijk, de randgevallen nog niet.", "The goal is clear, the edge cases aren't yet."),
@@ -81,11 +77,11 @@ export const grill = async (session: Session, onActivity: (line: string) => void
       questions: []
     }
   return { output, agentSessionId: undefined }
-}
+})
 
-export const draft = async (session: Session, onActivity: (line: string) => void) => {
+const draft = (session: Session, onActivity: OnActivity) => Effect.gen(function*() {
   const { language } = session
-  await pretend(onActivity, ["Reading the transcript", "Writing the ticket"])
+  yield* pretend(onActivity, ["Reading the transcript", "Writing the ticket"])
   const answers = session.questions
     .filter((q) => q.status === "answered")
     .map((q) => {
@@ -108,11 +104,11 @@ export const draft = async (session: Session, onActivity: (line: string) => void
     ].join("\n")
   }
   return { output, agentSessionId: undefined }
-}
+})
 
 // Reads the same signals Claude would, by keyword.
-export const triage = async (inputs: ReadonlyArray<TriageInput>, language: Language) => {
-  await sleep(1200)
+const triage = (inputs: ReadonlyArray<TriageInput>, language: Language) => Effect.gen(function*() {
+  yield* Effect.sleep("1200 millis")
   const read = inputs.map(({ blockedBy, issue }) => {
     const text = `${issue.description} ${issue.comments.map((c) => c.body).join(" ")}`.toLowerCase()
     if (blockedBy.length > 0) return { iid: issue.iid, status: "blocked" as const, note: "" }
@@ -130,5 +126,7 @@ export const triage = async (inputs: ReadonlyArray<TriageInput>, language: Langu
   return {
     suggestion: first ? t(language, `Begin met #${first.iid}: klaar en niet geblokkeerd.`, `Start with #${first.iid}: ready and not blocked.`) : "",
     issues
-  }
-}
+  } satisfies Triage
+})
+
+export const layer = Layer.succeed(Claude, Claude.of({ grill, draft, triage }))

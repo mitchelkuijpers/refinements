@@ -1,10 +1,12 @@
-import { Backlog, Project, Triage } from "#domain/Project"
-import { ApiError, Config, type Language, Session, SessionSummary } from "#domain/Session"
+import { RefinementsApi, ServerError } from "#domain/Api"
+import type { Backlog, Project, Triage } from "#domain/Project"
+import { ApiError, type Config, type Language, type Session, type SessionSummary } from "#domain/Session"
 import { Context, Effect, Layer, Schema } from "effect"
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
+import { HttpApiClient } from "effect/http-api"
 
 // All of the UI's I/O to our own server goes through this service. Commands
-// and queries capture it; components never see it.
+// and queries capture it; components never see it. The client comes from the
+// same API definition the server implements (src/domain/Api.ts).
 export class Api extends Context.Service<Api, {
   readonly config: Effect.Effect<Config, ApiError>
   readonly sessions: Effect.Effect<ReadonlyArray<SessionSummary>, ApiError>
@@ -25,64 +27,46 @@ export class Api extends Context.Service<Api, {
   static readonly layer = Layer.effect(
     Api,
     Effect.gen(function*() {
-      const client = (yield* HttpClient.HttpClient).pipe(
-        HttpClient.mapRequestInput(HttpClientRequest.prependUrl("/api"))
-      )
+      const { sessions, system } = yield* HttpApiClient.make(RefinementsApi)
 
-      // Our server answers errors as `{ _tag: "ApiError", message }`.
-      const decode = <S extends Schema.Top>(schema: S) =>
-      (response: HttpClientResponse.HttpClientResponse): Effect.Effect<S["Type"], unknown> =>
-        (response.status >= 400
-          ? HttpClientResponse.schemaBodyJson(ApiError)(response).pipe(
-            Effect.catch(() => Effect.succeed(new ApiError({ message: `Server error ${response.status}` }))),
-            Effect.flatMap(Effect.fail)
-          )
-          : HttpClientResponse.schemaBodyJson(schema)(response)) as Effect.Effect<S["Type"], unknown>
+      // The server's own errors carry a message for the team; anything else
+      // means we couldn't talk to it.
+      const isServerError = Schema.is(ServerError)
+      const call = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, ApiError> =>
+        Effect.mapError(effect, (error) =>
+          new ApiError({ message: isServerError(error) ? error.message : "Can't reach the refinement server." }))
 
-      const call = <S extends Schema.Top>(
-        request: HttpClientRequest.HttpClientRequest,
-        schema: S
-      ): Effect.Effect<S["Type"], ApiError> => {
-        const decoded: Effect.Effect<S["Type"], unknown> = client.execute(request).pipe(
-          Effect.flatMap(decode(schema))
-        ) as Effect.Effect<S["Type"], unknown>
-        return decoded.pipe(
-          Effect.mapError((error) =>
-            error instanceof ApiError ? error : new ApiError({ message: "Can't reach the refinement server." })
-          )
-        )
-      }
-
-      const json = (method: "POST" | "PUT", url: string, body: unknown = {}) =>
-        HttpClientRequest.make(method)(url).pipe(HttpClientRequest.bodyJsonUnsafe(body))
+      const params = (id: string) => ({ params: { id } })
 
       return Api.of({
-        config: call(HttpClientRequest.get("/config"), Config),
-        sessions: call(HttpClientRequest.get("/sessions"), Schema.Array(SessionSummary)),
-        projects: (search) =>
-          call(HttpClientRequest.get("/projects", { urlParams: { search } }), Schema.Array(Project)),
-        backlog: (project) => call(HttpClientRequest.get("/backlog", { urlParams: { project } }), Backlog),
-        triage: (project, language) => call(json("POST", "/triage", { project, language }), Triage),
-        session: (id) => call(HttpClientRequest.get(`/sessions/${id}`), Session),
-        createSession: (input) => call(json("POST", "/sessions", input), Session),
+        config: call(system.config()),
+        sessions: call(sessions.list()),
+        projects: (search) => call(system.projects({ query: { search } })),
+        backlog: (project) => call(system.backlog({ query: { project } })),
+        triage: (project, language) => call(system.triage({ payload: { project, language } })),
+        session: (id) => call(sessions.get(params(id))),
+        createSession: (payload) => call(sessions.create({ payload })),
         uploadRecording: (id, audio, durationMs, questionId) =>
           Effect.promise(() => audio.arrayBuffer()).pipe(
             Effect.flatMap((bytes) =>
-              call(
-                HttpClientRequest.post(`/sessions/${id}/recordings`, {
-                  urlParams: { ms: String(Math.round(durationMs)), ...(questionId ? { question: questionId } : {}) }
-                }).pipe(HttpClientRequest.bodyUint8Array(new Uint8Array(bytes), audio.type || "audio/webm")),
-                Session
-              )
+              call(sessions.record({
+                ...params(id),
+                query: {
+                  ms: Math.round(durationMs),
+                  mime: audio.type || "audio/webm",
+                  ...(questionId ? { question: questionId } : {})
+                },
+                payload: new Uint8Array(bytes)
+              }))
             )
           ),
-        addNote: (id, text, questionId) => call(json("POST", `/sessions/${id}/notes`, { text, question: questionId }), Session),
-        grill: (id) => call(json("POST", `/sessions/${id}/grill`), Session),
-        draft: (id) => call(json("POST", `/sessions/${id}/draft`), Session),
-        saveDraft: (id, draft) => call(json("PUT", `/sessions/${id}/draft`, draft), Session),
-        skipQuestion: (id, questionId) => call(json("POST", `/sessions/${id}/questions/${questionId}/skip`), Session),
-        setLanguage: (id, language) => call(json("PUT", `/sessions/${id}/language`, { language }), Session),
-        publish: (id) => call(json("POST", `/sessions/${id}/publish`), Session)
+        addNote: (id, text, question) => call(sessions.note({ ...params(id), payload: { text, question } })),
+        grill: (id) => call(sessions.grill(params(id))),
+        draft: (id) => call(sessions.draft(params(id))),
+        saveDraft: (id, payload) => call(sessions.saveDraft({ ...params(id), payload })),
+        skipQuestion: (id, question) => call(sessions.skip({ params: { id, question } })),
+        setLanguage: (id, language) => call(sessions.language({ ...params(id), payload: { language } })),
+        publish: (id) => call(sessions.publish(params(id)))
       })
     })
   )
