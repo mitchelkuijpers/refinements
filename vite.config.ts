@@ -27,7 +27,7 @@ const fullHostname = async () => {
 const allowedHosts = async () => {
   const configured = (process.env.ALLOWED_HOSTS ?? "").split(",").map((host) => host.trim()).filter(Boolean)
   const own = await fullHostname()
-  return [...new Set([...configured, ...(own ? [own] : [])])]
+  return [...new Set([".exe.xyz", ...configured, ...(own ? [own] : [])])]
 }
 
 export default defineConfig(async ({ command, isSsrBuild, mode }): Promise<UserConfig> => {
