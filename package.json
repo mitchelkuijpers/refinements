@@ -7,7 +7,8 @@
   "packageManager": "pnpm@12.23.0",
   "scripts": {
     "dev": "vite",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "verify:explanations": "node scripts/verify-explanations.ts"
   },
   "imports": {
     "#domain/*": "./src/domain/*.ts",
@@ -23,6 +24,7 @@
   },
   "devDependencies": {
     "@types/node": "^25.0.0",
+    "playwright": "1.65.1",
     "typescript": "^7.0.2",
     "vite": "^8.4.0"
   }

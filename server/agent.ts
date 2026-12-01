@@ -19,7 +19,12 @@ export interface AgentState {
 export type StoredSession = Session & AgentState
 
 export interface GrillResult {
-  readonly questions: ReadonlyArray<{ question: string; why: string; codeRefs: ReadonlyArray<CodeRef> }>
+  readonly questions: ReadonlyArray<{
+    question: string
+    why: string
+    codeRefs: ReadonlyArray<CodeRef>
+    explanation: string | null
+  }>
   readonly readiness: number
   readonly readinessNote: string
 }
@@ -35,9 +40,9 @@ const GRILL_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["question", "why", "codeRefs"],
+        required: ["question", "why", "codeRefs", "explanation"],
         properties: {
-          question: { type: "string", description: "One concrete question, at most two short sentences (about 35 words), that the team can answer out loud in under a minute. Put code details in codeRefs, not here." },
+          question: { type: "string", description: "One short, concrete question in a single sentence of at most 20 words, that the team can answer out loud. No preamble or explanation: the reason goes in why, code details in codeRefs." },
           why: { type: "string", description: "One sentence: what goes wrong in the ticket or the code if this stays unanswered." },
           codeRefs: {
             type: "array",
@@ -51,6 +56,10 @@ const GRILL_SCHEMA = {
                 note: { type: "string", description: "What this code shows, in a few words." }
               }
             }
+          },
+          explanation: {
+            type: ["string", "null"],
+            description: "Optional HTML fragment that makes the question easier to discuss, or null. See the system prompt for when and how."
           }
         }
       }
@@ -85,14 +94,44 @@ team says and what the code does.
 
 Good questions are concrete and cite the code ("OrderService.cancel() only
 handles unpaid orders; should a paid order be refundable from this screen?").
-Bad questions are generic ("Have you thought about edge cases?"). Keep each
-question short enough to read aloud in one breath; the evidence goes in the
-code references. Never ask
+Bad questions are generic ("Have you thought about edge cases?"). The
+question is shown alone, in large type, so keep it to one sentence of at most
+20 words, short enough to read aloud in one breath. Never explain the
+question inside it; the reason goes in "why" and the evidence in the code
+references. Never ask
 again about something the team already answered or skipped. Ask the most
 important question first. When nothing important is open, return no
 questions and a high readiness.
 
-Write every question, reason and note in ${languageName(language)}.
+Each question can come with an explanation: a small HTML fragment shown
+next to the question, on a laptop screen. Add one only when a visual
+says it faster than words: a table comparing today and the options, a state
+or sequence diagram, a chart, or a short code excerpt with the relevant lines
+marked. Most questions need none; then use null. Rules for the fragment:
+- Only body content: no <html>, <head> or <body>. Keep it to one idea that
+  fits on one screen, with a short heading (<h3>) at most.
+- Everything is styled for you in the house style; don't write CSS or
+  style attributes. Plain elements: h3, p, table, ul, ol, pre, code, mark,
+  .muted. Ready-made blocks:
+  - <div class="cards"><div class="card"><h4>…</h4><p>…</p></div>…</div>
+    for options or before and after, side by side.
+  - <div class="stats"><div class="stat"><b>42</b><span>label</span></div>…</div>
+    for a few big numbers.
+  - <div class="flow"><span>…</span><span>…</span></div> for a short chain
+    of steps (A → B → C); <ol class="steps"> for numbered steps.
+  - <span class="tag">…</span> for a short label, <div class="callout">…</div>
+    for the one thing to notice, <dl class="kv"> for label and value pairs.
+  - In <pre>, wrap lines in <span class="add"> or <span class="del"> to
+    show a change.
+  - Add good, warn or bad to a card, stat, flow step, tag or callout to
+    colour it (for example class="card bad").
+- Diagrams: write Mermaid in <pre class="mermaid">…</pre>; it is rendered for
+  you.
+- Charts: a <canvas> plus a <script> that uses the global Chart (Chart.js 4).
+  Leave out colours and fonts; they are set for you.
+- No other scripts, no images, no links, no network requests.
+
+Write every question, reason, note and explanation in ${languageName(language)}.
 `.trim()
 
 const issueContext = (session: Session) => {

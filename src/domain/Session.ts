@@ -48,6 +48,9 @@ export const Question = Schema.Struct({
   text: Schema.String,
   why: Schema.String,
   codeRefs: Schema.Array(CodeRef),
+  // Optional HTML from Claude (a table, diagram or chart) that explains the
+  // question. Rendered in a sandboxed frame, never in the page itself.
+  explanation: Schema.optionalKey(Schema.NullOr(Schema.String)),
   status: QuestionStatus
 })
 export type Question = typeof Question.Type

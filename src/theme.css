@@ -1,0 +1,429 @@
+/* The Avisi theme, after Avisi's Solution Studio: deep petrol, emerald
+   green, pill buttons with a soft glow and a faint star field, in Manrope.
+   Dark by default, white when the Mac is in light mode. It overrides the
+   base tokens and components in styles.css.
+
+   Minimal by design: while there is an open question, the screen shows that
+   one question and the record button. Claude's explanation, when there is
+   one, opens next to it. */
+
+:root {
+  --radius: 22px;
+  --radius-sm: 14px;
+  --serif: "Manrope", "Inter", system-ui, sans-serif;
+  --sans: "Manrope", "Inter", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+  --green: #1ad778;
+  --green-2: #00ae69;
+  --cyan: #1199bb;
+  --glow: 0 0 0 1px color-mix(in oklab, var(--green) 40%, transparent), 0 14px 40px -12px color-mix(in oklab, var(--green) 70%, transparent);
+}
+
+:root {
+  --paper: #002937;
+  --paper-2: #00334a;
+  --surface: rgba(255, 255, 255, 0.03);
+  --surface-2: rgba(255, 255, 255, 0.06);
+  --ink: #ffffff;
+  --ink-2: rgba(255, 255, 255, 0.85);
+  --muted: rgba(255, 255, 255, 0.6);
+  --line: rgba(131, 168, 177, 0.22);
+  --line-strong: rgba(26, 215, 120, 0.45);
+  --rec: #1ad778;
+  --rec-soft: rgba(26, 215, 120, 0.14);
+  --ok: #1ad778;
+  --ok-soft: rgba(26, 215, 120, 0.12);
+  --mid: #f2c14e;
+  --mid-soft: rgba(242, 193, 78, 0.14);
+  --focus: #5fd0ee;
+  --shadow: none;
+  --shadow-lift: none;
+  color-scheme: dark;
+}
+
+body {
+  background:
+    radial-gradient(1.5px 1.5px at 12% 22%, rgba(26, 215, 120, 0.9), transparent),
+    radial-gradient(1.5px 1.5px at 82% 14%, rgba(26, 215, 120, 0.8), transparent),
+    radial-gradient(1px 1px at 68% 58%, rgba(255, 255, 255, 0.6), transparent),
+    radial-gradient(1.5px 1.5px at 24% 76%, rgba(26, 215, 120, 0.7), transparent),
+    radial-gradient(1px 1px at 90% 82%, rgba(255, 255, 255, 0.5), transparent),
+    radial-gradient(1px 1px at 46% 8%, rgba(255, 255, 255, 0.5), transparent),
+    radial-gradient(900px 600px at 50% 120%, rgba(26, 215, 120, 0.16), transparent 70%),
+    linear-gradient(180deg, #002937 0%, #0a1423 100%);
+  background-attachment: fixed;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --paper: #ffffff;
+    --paper-2: #f1f4f5;
+    --surface: #ffffff;
+    --surface-2: #f6f8f8;
+    --ink: #1a1919;
+    --ink-2: #2f3a3d;
+    --muted: #5a6476;
+    --line: #e0e3e8;
+    --line-strong: #1ad778;
+    --rec: #00ae69;
+    --rec-soft: #e3f9ee;
+    --ok: #00ae69;
+    --ok-soft: #e3f9ee;
+    --mid: #b7791f;
+    --mid-soft: #fbf0dc;
+    --focus: #1199bb;
+    --shadow: none;
+    --shadow-lift: none;
+    color-scheme: light;
+  }
+
+  body {
+    background: var(--paper);
+  }
+}
+
+
+.topbar {
+  background: transparent;
+  border-bottom-color: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.brand {
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  font-size: 17px;
+}
+
+.logo-mark {
+  color: var(--green);
+}
+
+.topbar-note {
+  display: none;
+}
+
+/* Headlines: heavy, tight, and ending in a green full stop. */
+.display,
+.session-title,
+.section-title,
+.stage-title,
+.draft-title {
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+
+.display em {
+  font-style: normal;
+  font-weight: 800;
+  color: var(--green);
+}
+
+.section-title::after {
+  content: ".";
+  color: var(--green);
+}
+
+/* Pill buttons: green gradient with a glow, or a thin outline. */
+.button {
+  border-radius: 999px;
+  font-weight: 700;
+}
+
+.button.primary {
+  background: linear-gradient(90deg, var(--green), var(--green-2));
+  color: #002937;
+  border-color: transparent;
+  box-shadow: var(--glow);
+}
+
+.card {
+  border-color: var(--line);
+  backdrop-filter: blur(6px);
+}
+
+.segmented {
+  border-radius: 999px;
+}
+
+/* The session: just the ticket name above the question. */
+.session-header {
+  border-bottom: 0;
+  margin-bottom: 28px;
+  padding-bottom: 0;
+}
+
+.session-title {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--muted);
+}
+
+.session-title {
+  max-width: none;
+}
+
+.back {
+  display: none;
+}
+
+/* While a question is open, everything but that question leaves. */
+.session-grid:has(.question.current) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.session-grid:has(.question.current) .context-column,
+.stage-column:has(.question.current) > .stage,
+.stage-column:has(.question.current) > .draft,
+.grill:has(.question.current) > .section-head,
+.grill:has(.question.current) .round-label,
+.grill:has(.question.current) .question:not(.current) {
+  display: none;
+}
+
+.question.current {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 0;
+  padding: 72px 32px 56px;
+  border: 0;
+  background: transparent;
+  backdrop-filter: none;
+  animation: rise 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.question.current .question-number {
+  display: none;
+}
+
+/* "1 / 3": where the room is in this round. */
+.question.current::before {
+  content: attr(data-step);
+  font: 700 13px/1 var(--mono);
+  letter-spacing: 0.14em;
+  color: var(--green);
+  padding-bottom: 28px;
+}
+
+.question.current .question-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.question.current .question-text {
+  font-weight: 800;
+  font-size: clamp(30px, 3.4vw, 46px);
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+  max-width: 20em;
+  text-wrap: balance;
+}
+
+.question.current .question-text code {
+  font-size: 0.7em;
+  background: var(--rec-soft);
+  color: var(--green);
+}
+
+.question.current .question-why,
+.question.current .code-refs,
+.recorder-text .small {
+  display: none;
+}
+
+/* One big record button under the question. */
+.question.current .question-actions {
+  align-items: center;
+  margin-top: 56px;
+  gap: 18px;
+}
+
+.question.current .recorder {
+  flex-direction: column;
+  gap: 14px;
+}
+
+.question.current .recorder.compact .record-button,
+.recorder:not(.compact) .record-button {
+  --size: 92px;
+}
+
+.question.current .recorder.compact .record-button .icon {
+  width: 32px;
+  height: 32px;
+}
+
+.record-button {
+  background: linear-gradient(135deg, var(--green), var(--green-2));
+  color: #002937;
+  box-shadow: var(--glow);
+}
+
+.record-button.stop {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.record-button.stop::before,
+.record-button.stop::after {
+  border-color: var(--green);
+}
+
+.question.current .recorder-text strong {
+  font-weight: 600;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.question.current .question-links {
+  padding-left: 0;
+  margin-top: 0;
+  justify-content: center;
+}
+
+.question.current .recorder.live {
+  width: min(560px, 100%);
+}
+
+.question.current .recorder-live {
+  width: 100%;
+  align-items: center;
+}
+
+.question.current .recorder-row {
+  justify-content: center;
+}
+
+.question.current .timer {
+  margin-right: 0;
+}
+
+.question.current .waveform {
+  height: 64px;
+  width: 100%;
+  justify-content: center;
+}
+
+.waveform span {
+  background: linear-gradient(to top, var(--green-2), var(--green));
+}
+
+.rec-dot {
+  background: var(--green);
+}
+
+/* Fewer words elsewhere too. */
+.stage-intro p.muted,
+.grill-prompt p,
+.section-head p {
+  display: none;
+}
+
+.agent-working .activity li:not(.current) {
+  display: none;
+}
+
+.agent-orb {
+  background: conic-gradient(from 0deg, var(--green), transparent 70%);
+}
+
+/* Long activity lines stay inside the card. */
+.agent-working > div {
+  min-width: 0;
+  flex: 1;
+}
+
+/* ------------------------------------------------------------ explanation
+   Open by default when Claude added one (E hides it): the question moves left, the explanation
+   (a sandboxed frame) takes the right. */
+
+.question.current.explaining {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+  grid-template-areas:
+    "step side"
+    "body side";
+  grid-template-rows: auto 1fr;
+  column-gap: 56px;
+  align-items: start;
+  text-align: left;
+  padding: 48px 0 40px;
+}
+
+.question.current.explaining::before {
+  grid-area: step;
+  justify-self: start;
+}
+
+.question.current.explaining .question-body {
+  grid-area: body;
+  align-items: flex-start;
+}
+
+.question.current.explaining .question-text {
+  font-size: clamp(26px, 2.5vw, 36px);
+}
+
+.question.current.explaining .question-actions {
+  align-items: flex-start;
+  margin-top: 44px;
+}
+
+.question.current.explaining .recorder {
+  align-items: flex-start;
+}
+
+.question.current.explaining .question-links,
+.question.current.explaining .recorder-row {
+  justify-content: flex-start;
+}
+
+.explanation {
+  grid-area: side;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: #032f3e;
+  animation: slide-in 0.35s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+@media (prefers-color-scheme: light) {
+  .explanation {
+    background: #f6f8f8;
+  }
+}
+
+/* The frame reports its content height and gets it; past the cap it scrolls. */
+.explanation iframe {
+  display: block;
+  width: 100%;
+  height: 160px;
+  max-height: min(72vh, 720px);
+  border: 0;
+  transition: height 0.2s ease;
+}
+
+.explain-toggle {
+  color: var(--green);
+}
+
+@keyframes slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+}
+
+@media (max-width: 900px) {
+  .question.current.explaining {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "step" "body" "side";
+    row-gap: 28px;
+  }
+}

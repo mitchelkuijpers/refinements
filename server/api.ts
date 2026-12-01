@@ -141,6 +141,7 @@ const startAgent = async (id: string, kind: "grilling" | "drafting") => {
             text: q.question,
             why: q.why,
             codeRefs: q.codeRefs,
+            explanation: q.explanation,
             status: "open"
           }))
           return {

@@ -25,6 +25,7 @@ import {
   SparkIcon,
   StopIcon
 } from "../../components/Bits.ts"
+import { explanationDocument } from "../../components/Explanation.ts"
 import { Inline, Markdown } from "../../components/Markdown.ts"
 import { AppRoute } from "../../routes.ts"
 
@@ -75,7 +76,8 @@ export const SessionPageMessage = UiSchema.TaggedEnum({
   SucceededRunAction: { action: Schema.String },
   FailedRunAction: { message: Schema.String },
   ClickedDismissError: {},
-  PressedSpace: {}
+  PressedSpace: {},
+  ToggledExplanation: {}
 })
 
 // ---------------------------------------------------------------------------
@@ -173,6 +175,9 @@ const SessionPageModel = Schema.Struct({
     editing: Schema.NullOr(Draft),
     confirmPublish: Schema.Boolean,
     issueOpen: Schema.Boolean,
+    // Claude's explanation is open next to the current question, unless the
+    // team closed it for that question.
+    explanationClosed: Schema.NullOr(Schema.String),
     error: Schema.NullOr(Schema.String)
 })
 type Model = typeof SessionPageModel.Type
@@ -226,6 +231,7 @@ const SessionView = SessionPageDef.fragment((h, model: Model, session: Session) 
   const open = session.questions.filter((q) => q.status === "open")
   const rounds = [...new Set(session.questions.map((q) => q.round))].sort((a, b) => b - a)
   const busy = isBusy(session.agent)
+  const current = currentQuestion(session)
   return h.div.class("session").children(
     h.header.class("session-header").children(
       h.div.class("session-heading").children(
@@ -268,8 +274,8 @@ const SessionView = SessionPageDef.fragment((h, model: Model, session: Session) 
           rounds.map((round) =>
             h.div.key(`round-${round}`).class("round").children(
               h.p.class("round-label").children(`Round ${round}`),
-              session.questions.filter((q) => q.round === round).map((q, index) =>
-                QuestionCard(h, model, session, q, index + 1)
+              session.questions.filter((q) => q.round === round).map((q, index, all) =>
+                QuestionCard(h, model, session, q, index + 1, all.length, q.id === current?.id)
               )
             )
           )
@@ -459,9 +465,21 @@ const GrillPrompt = SessionPageDef.fragment((h, session: Session, openCount: num
 const editorLink = (session: Session, path: string, line: number | null) =>
   `vscode://file${session.repoPath.replace(/\/$/, "")}/${path}${line !== null ? `:${line}` : ""}`
 
-const QuestionCard = SessionPageDef.fragment((h, model: Model, session: Session, question: Question, number: number) => {
+// The question the room is on: the first open one in the newest round.
+const currentQuestion = (session: Session) => {
+  const rounds = [...new Set(session.questions.map((q) => q.round))].sort((a, b) => b - a)
+  return rounds.flatMap((round) => session.questions.filter((q) => q.round === round))
+    .find((q) => q.status === "open")
+}
+
+const QuestionCard = SessionPageDef.fragment((h, model: Model, session: Session, question: Question, number: number, total: number, isCurrent: boolean) => {
   const answers = session.transcript.filter((s) => s.questionId === question.id)
-  return h.article.key(question.id).class("card question", question.status).children(
+  const recording = model.recording?.target === question.id || model.transcribing === question.id
+  const explanation = isCurrent ? question.explanation ?? null : null
+  const explaining = explanation !== null && model.explanationClosed !== question.id
+  return h.article.key(question.id)
+    .class("card question", question.status, isCurrent && "current", recording && "recording", explaining && "explaining")
+    .attr("data-step", `${number} / ${total}`).children(
     h.div.class("question-number").children(String(number)),
     h.div.class("question-body").children(
       h.p.class("question-text").children(Inline(h, question.text)),
@@ -493,10 +511,22 @@ const QuestionCard = SessionPageDef.fragment((h, model: Model, session: Session,
                   .children("Type instead"),
                 question.status === "open" &&
                   h.button.class("link small").attr("type", "button").on("click", SessionPageMessage.ClickedSkip({ questionId: question.id }))
-                    .children("Skip")
+                    .children("Skip"),
+                explanation !== null &&
+                  h.button.class("link small explain-toggle").attrs({ type: "button", "aria-expanded": explaining ? "true" : "false", title: "E" })
+                    .on("click", SessionPageMessage.ToggledExplanation()).children(explaining ? "Hide explanation" : "Explain")
               )
         )
-    )
+    ),
+    explaining &&
+      h.aside.class("explanation").children(
+        h.iframe.attrs({
+          title: "Explanation",
+          "data-explanation": "",
+          sandbox: "allow-scripts",
+          srcdoc: explanationDocument(explanation, session.language)
+        })
+      )
   )
 })
 
@@ -565,10 +595,17 @@ const DraftEditor = SessionPageDef.fragment((h, draft: Draft) =>
     )
   ))
 
-const HtmlSubscriptionSpace = HtmlSubscription.onDocument(
+// Space records or stops; E opens and closes the explanation.
+const HtmlSubscriptionKeys = HtmlSubscription.onDocument(
   "keydown",
-  ({ defaultPrevented, editable, key, repeat }) =>
-    key === " " && !repeat && !defaultPrevented && !editable ? SessionPageMessage.PressedSpace() : undefined,
+  ({ alt, ctrl, defaultPrevented, editable, key, meta, repeat }) =>
+    repeat || defaultPrevented || editable || ctrl || meta || alt
+      ? undefined
+      : key === " "
+      ? SessionPageMessage.PressedSpace()
+      : key === "e" || key === "E"
+      ? SessionPageMessage.ToggledExplanation()
+      : undefined,
   { preventDefault: true }
 )
 
@@ -584,6 +621,7 @@ export const SessionPageNoDeps = SessionPageDef.make({
     editing: null,
     confirmPublish: false,
     issueOpen: false,
+    explanationClosed: null,
     error: null
   }),
   update: {
@@ -624,6 +662,12 @@ export const SessionPageNoDeps = SessionPageDef.make({
     ClickedConfirmPublish: ($) => $.evolve({ confirmPublish: false }).run(run($.props.id, ApiAction.Publish())),
     ClickedCancelPublish: ($) => $.evolve({ confirmPublish: false }),
     ToggledIssue: ($, { open }) => $.evolve({ issueOpen: open }),
+    ToggledExplanation: ($) => {
+      const session = sessionOf($)
+      const id = session === null ? undefined : currentQuestion(session)?.id
+      if (id === undefined) return $.model
+      return $.evolve({ explanationClosed: (closed) => (closed === id ? null : id) })
+    },
     SucceededRunAction: ($) => $.model,
     FailedRunAction: ($, { message }) => $.evolve({ error: message }),
     ClickedDismissError: ($) => $.evolve({ error: null }),
@@ -647,7 +691,7 @@ export const SessionPageNoDeps = SessionPageDef.make({
         Stream.map(({ elapsedMs, level }) => SessionPageMessage.MeasuredLevel({ elapsedMs, level }))
       )),
     model.composing === null && model.editing === null &&
-    HtmlSubscriptionSpace
+    HtmlSubscriptionKeys
   ],
   head: ({ props, queries }) => [
     Head.title(AsyncResult.isSuccess(queries.session) ? queries.session.value.issue.title : `Session ${props.id}`)

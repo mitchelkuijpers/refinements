@@ -5,8 +5,14 @@ import { defineConfig, loadEnv, type Plugin } from "vite"
 const api = (): Plugin => ({
   name: "refinements-api",
   async configureServer(server) {
-    const { middleware } = await server.ssrLoadModule("/server/api.ts")
-    server.middlewares.use((req, res, next) => void middleware(req, res, next))
+    // Load per request (Vite caches it), so edits to server/ apply without a restart.
+    server.middlewares.use((req, res, next) => {
+      if (!req.url?.startsWith("/api/")) return next()
+      server.ssrLoadModule("/server/api.ts").then(
+        ({ middleware }) => middleware(req, res, next),
+        (error: unknown) => next(error)
+      )
+    })
   }
 })
 
@@ -15,6 +21,8 @@ export default defineConfig(({ mode }) => {
   Object.assign(process.env, loadEnv(mode, process.cwd(), ""), process.env)
   return {
     plugins: [api()],
-    server: { port: Number(process.env.PORT ?? 5180), host: process.env.HOST ?? "localhost" }
+    server: {
+	    allowedHosts: ["avisi-refinement.exe.xyz"],
+	    port: Number(process.env.PORT ?? 5180), host: process.env.HOST ?? "localhost" }
   }
 })
