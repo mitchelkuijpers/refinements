@@ -38,12 +38,23 @@ const seed = (toRefine: string): Array<FakeProject> => {
       issues: [
         issue(22, "Jira credentials per customer", "Store a Jira API token per customer.", { labels: ["backend"] }),
         issue(29, "Export the transcript", "Teams want to download the transcript of a refinement as Markdown."),
-        issue(38, "Publish to Jira as well", "Some customers use Jira. Publish the refined ticket there too.", { blockedBy: [22] }),
-        issue(41, "Re-record an answer", "Let the team re-record or edit an answer after it was transcribed."),
-        issue(45, "Team roles and rights", "Leads should be able to do more than members. Waiting for the customer to say which roles they have.", {
-          notes: [{ body: "Asked the customer which roles they use, no answer yet.", author: "Sanne" }]
+        issue(38, "Publish to Jira as well", "Some customers use Jira. Publish the refined ticket there too.", {
+          blockedBy: [22]
         }),
-        issue(50, "Rebuild the portal", "Move the whole portal to the new design system, including every page and the login.")
+        issue(41, "Re-record an answer", "Let the team re-record or edit an answer after it was transcribed."),
+        issue(
+          45,
+          "Team roles and rights",
+          "Leads should be able to do more than members. Waiting for the customer to say which roles they have.",
+          {
+            notes: [{ body: "Asked the customer which roles they use, no answer yet.", author: "Sanne" }]
+          }
+        ),
+        issue(
+          50,
+          "Rebuild the portal",
+          "Move the whole portal to the new design system, including every page and the login."
+        )
       ]
     },
     {
@@ -77,7 +88,9 @@ export const layer = Layer.effect(
 
     const findProject = (projectPath: string) => {
       const project = projects.find((p) => p.path === projectPath)
-      return project ? Effect.succeed(project) : Effect.fail(new GitLabError({ message: `GitLab answered 404: no project ${projectPath}` }))
+      return project
+        ? Effect.succeed(project)
+        : Effect.fail(new GitLabError({ message: `GitLab answered 404: no project ${projectPath}` }))
     }
     const findIssue = (projectPath: string, iid: number) =>
       Effect.flatMap(findProject(projectPath), (project) => {
@@ -134,8 +147,7 @@ export const layer = Layer.effect(
             blockedBy: project.issues
               .filter((b) => issue.blockedBy.includes(b.iid) && b.state === "opened")
               .map((b) => ({ reference: `${project.path}#${b.iid}`, title: b.title, webUrl: webUrl(project, b.iid) }))
-          }))
-        ),
+          }))),
       checkoutProject: () => Effect.sync(() => process.cwd())
     })
   })

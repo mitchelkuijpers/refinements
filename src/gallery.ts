@@ -1,16 +1,21 @@
-import { explanationDocument, followExplanationFrames, type ExplanationReport } from "./components/Explanation.ts"
 import { fixtures } from "./components/Explanation.fixtures.ts"
+import { explanationDocument, type ExplanationReport, followExplanationFrames } from "./components/Explanation.ts"
 import "./styles.css"
 import "./theme.css"
 
-interface Result { height: number | null; errors: Array<string>; blocked: Array<string> }
+interface Result {
+  height: number | null
+  errors: Array<string>
+  blocked: Array<string>
+}
 const results: Record<string, Result> = {}
 ;(window as unknown as { explanationResults: typeof results }).explanationResults = results
 
 followExplanationFrames()
 
 const root = document.getElementById("gallery")!
-root.innerHTML = `<h1>Explanations</h1><p class="muted">${fixtures.length} fixtures · switch the system theme for the other mode</p>`
+root.innerHTML =
+  `<h1>Explanations</h1><p class="muted">${fixtures.length} fixtures · switch the system theme for the other mode</p>`
 
 for (const fixture of fixtures) {
   const result: Result = { height: null, errors: [], blocked: [] }

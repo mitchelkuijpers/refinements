@@ -44,7 +44,8 @@ export const fixtures: ReadonlyArray<ExplanationFixture> = [
   },
   {
     name: "callout, tags and pairs",
-    html: `<div class="callout warn"><p>After archiving, editing is <span class="tag bad">not possible</span> today.</p></div>
+    html:
+      `<div class="callout warn"><p>After archiving, editing is <span class="tag bad">not possible</span> today.</p></div>
 <div class="callout"><p>Default callout, for the one thing to notice.</p></div>
 <dl class="kv">
   <dt>Endpoint</dt><dd><code>PATCH /answers/:id</code></dd>
@@ -138,7 +139,8 @@ ${Array.from({ length: 40 }, (_, i) => `<tr><td><code>/answers/${i}</code></td><
   },
   {
     name: "wide",
-    html: `<pre><code>const aVeryLongLineThatWouldNormallyBreakTheLayout = someFunction(withArguments, andMoreArguments, andEvenMoreArguments, untilItOverflows)</code></pre>
+    html:
+      `<pre><code>const aVeryLongLineThatWouldNormallyBreakTheLayout = someFunction(withArguments, andMoreArguments, andEvenMoreArguments, untilItOverflows)</code></pre>
 <table><tr><th>A</th><th>B</th></tr><tr><td>averyveryveryveryveryveryveryveryverylongwordwithoutspaces</td><td>x</td></tr></table>`
   },
   {

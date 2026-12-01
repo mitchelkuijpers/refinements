@@ -12,7 +12,12 @@ export class Api extends Context.Service<Api, {
   triage(project: string, language: Language): Effect.Effect<Triage, ApiError>
   session(id: string): Effect.Effect<Session, ApiError>
   createSession(input: { issue: string; repoPath: string; language: Language }): Effect.Effect<Session, ApiError>
-  uploadRecording(id: string, audio: Blob, durationMs: number, questionId: string | null): Effect.Effect<Session, ApiError>
+  uploadRecording(
+    id: string,
+    audio: Blob,
+    durationMs: number,
+    questionId: string | null
+  ): Effect.Effect<Session, ApiError>
   addNote(id: string, text: string, questionId: string | null): Effect.Effect<Session, ApiError>
   grill(id: string): Effect.Effect<Session, ApiError>
   draft(id: string): Effect.Effect<Session, ApiError>
@@ -28,8 +33,11 @@ export class Api extends Context.Service<Api, {
 
       const isServerError = Schema.is(ServerError)
       const call = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, ApiError> =>
-        Effect.mapError(effect, (error) =>
-          new ApiError({ message: isServerError(error) ? error.message : "Can't reach the refinement server." }))
+        Effect.mapError(
+          effect,
+          (error) =>
+            new ApiError({ message: isServerError(error) ? error.message : "Can't reach the refinement server." })
+        )
 
       const params = (id: string) => ({ params: { id } })
 

@@ -1,8 +1,10 @@
 import { Context, Effect, Layer, Queue, Schema, Stream } from "effect"
 
-export class RecorderError extends Schema.TaggedError<RecorderError, { readonly brand: unique symbol }>()("RecorderError", {
-  message: Schema.String
-}) {}
+export class RecorderError
+  extends Schema.TaggedError<RecorderError, { readonly brand: unique symbol }>()("RecorderError", {
+    message: Schema.String
+  })
+{}
 
 export interface Recording {
   readonly audio: Blob

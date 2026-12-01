@@ -106,7 +106,8 @@ export class StopAndTranscribe extends Command.Service<StopAndTranscribe>()("ses
         Effect.flatMap(({ audio, durationMs }) => api.uploadRecording(id, audio, durationMs, questionId)),
         Effect.match({
           onSuccess: () => SessionPageMessage.SucceededTranscribe(),
-          onFailure: (error: ApiError | RecorderError) => SessionPageMessage.FailedTranscribe({ message: error.message })
+          onFailure: (error: ApiError | RecorderError) =>
+            SessionPageMessage.FailedTranscribe({ message: error.message })
         })
       )
   }))
@@ -155,17 +156,17 @@ export class RunAction extends Command.Service<RunAction>()("session/RunAction",
 }
 
 const SessionPageModel = Schema.Struct({
-    recording: Schema.NullOr(Schema.Struct({ target: Schema.String, live: Schema.Boolean })),
-    levels: Schema.Array(Schema.Finite),
-    elapsedMs: Schema.Finite,
-    transcribing: Schema.NullOr(Schema.String),
-    composing: Schema.NullOr(Schema.String),
-    note: Schema.String,
-    editing: Schema.NullOr(Draft),
-    confirmPublish: Schema.Boolean,
-    issueOpen: Schema.Boolean,
-    explanationClosed: Schema.NullOr(Schema.String),
-    error: Schema.NullOr(Schema.String)
+  recording: Schema.NullOr(Schema.Struct({ target: Schema.String, live: Schema.Boolean })),
+  levels: Schema.Array(Schema.Finite),
+  elapsedMs: Schema.Finite,
+  transcribing: Schema.NullOr(Schema.String),
+  composing: Schema.NullOr(Schema.String),
+  note: Schema.String,
+  editing: Schema.NullOr(Draft),
+  confirmPublish: Schema.Boolean,
+  issueOpen: Schema.Boolean,
+  explanationClosed: Schema.NullOr(Schema.String),
+  error: Schema.NullOr(Schema.String)
 })
 type Model = typeof SessionPageModel.Type
 
@@ -211,7 +212,8 @@ const view = SessionPageDef.view((h, model) =>
         h.a.class("button").attr("href", AppRoute.Home.href()).children("Back to start")
       ),
     onSuccess: ({ value: session }) => SessionView(h, model, session)
-  }))
+  })
+)
 
 const SessionView = SessionPageDef.fragment((h, model: Model, session: Session) => {
   const open = session.questions.filter((q) => q.status === "open")
@@ -238,7 +240,9 @@ const SessionView = SessionPageDef.fragment((h, model: Model, session: Session) 
     model.error !== null &&
       h.div.class("banner error").attr("role", "alert").children(
         h.span(model.error),
-        h.button.class("link").attr("type", "button").on("click", SessionPageMessage.ClickedDismissError()).children("Dismiss")
+        h.button.class("link").attr("type", "button").on("click", SessionPageMessage.ClickedDismissError()).children(
+          "Dismiss"
+        )
       ),
     session.agent.status === "failed" && session.agent.error !== null &&
       h.div.class("banner error").attr("role", "alert").children(
@@ -257,7 +261,11 @@ const SessionView = SessionPageDef.fragment((h, model: Model, session: Session) 
             session.agent.readinessNote !== "" && h.p.class("muted small").children(session.agent.readinessNote)
           ),
           session.agent.status === "grilling"
-            ? AgentWorking(h, session.questions.length === 0 ? "Claude is reading the code…" : "Claude is digging into your answers…", session.agent.activity)
+            ? AgentWorking(
+              h,
+              session.questions.length === 0 ? "Claude is reading the code…" : "Claude is digging into your answers…",
+              session.agent.activity
+            )
             : GrillPrompt(h, session, open.length),
           rounds.map((round) =>
             h.div.key(`round-${round}`).class("round").children(
@@ -283,7 +291,9 @@ const IssuePanel = SessionPageDef.fragment((h, session: Session, open: boolean) 
       ),
     h.div.class("panel-body").children(
       session.issue.labels.length > 0 &&
-        h.div.class("labels").children(session.issue.labels.map((label) => h.span.key(label).class("label-chip").children(label))),
+        h.div.class("labels").children(
+          session.issue.labels.map((label) => h.span.key(label).class("label-chip").children(label))
+        ),
       session.issue.description.trim() === ""
         ? h.p.class("muted").children("No description yet.")
         : Markdown(h, session.issue.description),
@@ -298,7 +308,8 @@ const IssuePanel = SessionPageDef.fragment((h, session: Session, open: boolean) 
           )
         )
     )
-  ))
+  )
+)
 
 const TranscriptPanel = SessionPageDef.fragment((h, session: Session) =>
   h.section.class("panel transcript-panel open").children(
@@ -313,7 +324,8 @@ const TranscriptPanel = SessionPageDef.fragment((h, session: Session) =>
       : h.ol.class("timeline panel-body").children(
         [...session.transcript].reverse().map((segment) => TranscriptItem(h, session, segment))
       )
-  ))
+  )
+)
 
 const TranscriptItem = SessionPageDef.fragment((h, session: Session, segment: Segment) => {
   const question = segment.questionId ? session.questions.find((q) => q.id === segment.questionId) : undefined
@@ -362,9 +374,10 @@ const Recorder_ = SessionPageDef.fragment((h, model: Model, target: string, labe
         h.div.class("recorder-row").children(
           h.span.class("rec-dot"),
           h.span.class("timer").children(recording.live ? duration(model.elapsedMs) : "Asking for the microphone…"),
-          h.button.class("link").attr("type", "button").on("click", SessionPageMessage.ClickedCancelRecording()).children(
-            "Discard"
-          )
+          h.button.class("link").attr("type", "button").on("click", SessionPageMessage.ClickedCancelRecording())
+            .children(
+              "Discard"
+            )
         )
       )
     )
@@ -384,15 +397,21 @@ const NoteComposer = SessionPageDef.fragment((h, model: Model, target: string, p
     ? h.form.class("note-composer").on("submit", SessionPageMessage.SubmittedNote()).children(
       h.textarea.attrs({ rows: "3", placeholder, "aria-label": placeholder }).value(model.note)
         .on("input", ({ value }) => SessionPageMessage.UpdatedNote({ text: value }))
-        .on("keydown", ({ ctrl, key, meta }) => (ctrl || meta) && key === "Enter" ? SessionPageMessage.SubmittedNote() : undefined, {
-          preventDefault: true
-        }),
+        .on(
+          "keydown",
+          ({ ctrl, key, meta }) => (ctrl || meta) && key === "Enter" ? SessionPageMessage.SubmittedNote() : undefined,
+          {
+            preventDefault: true
+          }
+        ),
       h.div.class("note-actions").children(
-        h.button.class("button small").attr("type", "button").on("click", SessionPageMessage.ClickedCancelNote()).children("Cancel"),
+        h.button.class("button small").attr("type", "button").on("click", SessionPageMessage.ClickedCancelNote())
+          .children("Cancel"),
         h.button.class("button small primary").attr("type", "submit").disabled(model.note.trim() === "").children("Add")
       )
     )
-    : null)
+    : null
+)
 
 const DiscussionStage = SessionPageDef.fragment((h, model: Model, session: Session) =>
   h.section.class("card stage").children(
@@ -410,9 +429,13 @@ const DiscussionStage = SessionPageDef.fragment((h, model: Model, session: Sessi
     Recorder_(h, model, DISCUSSION, "Record discussion", false),
     model.composing === DISCUSSION
       ? NoteComposer(h, model, DISCUSSION, "Type what was said…")
-      : h.button.class("link small").attr("type", "button").on("click", SessionPageMessage.ClickedType({ target: DISCUSSION }))
+      : h.button.class("link small").attr("type", "button").on(
+        "click",
+        SessionPageMessage.ClickedType({ target: DISCUSSION })
+      )
         .children("or type a note")
-  ))
+  )
+)
 
 const AgentWorking = SessionPageDef.fragment((h, title: string, activity: ReadonlyArray<string>) =>
   h.div.class("card agent-working").attr("aria-live", "polite").children(
@@ -427,7 +450,8 @@ const AgentWorking = SessionPageDef.fragment((h, title: string, activity: Readon
           )
       )
     )
-  ))
+  )
+)
 
 const GrillPrompt = SessionPageDef.fragment((h, session: Session, openCount: number) => {
   const started = session.questions.length > 0
@@ -457,63 +481,84 @@ const currentQuestion = (session: Session) => {
     .find((q) => q.status === "open")
 }
 
-const QuestionCard = SessionPageDef.fragment((h, model: Model, session: Session, question: Question, number: number, total: number, isCurrent: boolean) => {
-  const answers = session.transcript.filter((s) => s.questionId === question.id)
-  const recording = model.recording?.target === question.id || model.transcribing === question.id
-  const explanation = isCurrent ? question.explanation ?? null : null
-  const explaining = explanation !== null && model.explanationClosed !== question.id
-  return h.article.key(question.id)
-    .class("card question", question.status, isCurrent && "current", recording && "recording", explaining && "explaining")
-    .attr("data-step", `${number} / ${total}`).children(
-    h.div.class("question-number").children(String(number)),
-    h.div.class("question-body").children(
-      h.p.class("question-text").children(Inline(h, question.text)),
-      h.p.class("question-why").children(Inline(h, question.why)),
-      question.codeRefs.length > 0 &&
-        h.ul.class("code-refs").children(
-          question.codeRefs.map((ref, index) =>
-            h.li.key(String(index)).children(
-              h.a.class("code-ref").attrs({ href: editorLink(session, ref.path, ref.line), title: ref.note }).children(
-                h.code(`${ref.path}${ref.line !== null ? `:${ref.line}` : ""}`)
-              ),
-              h.span.class("code-note").children(ref.note)
-            )
-          )
-        ),
-      answers.length > 0 &&
-        h.div.class("answers").children(
-          answers.map((answer) => h.blockquote.key(answer.id).children(answer.text))
-        ),
-      question.status === "skipped"
-        ? h.p.class("muted small").children("Skipped")
-        : h.div.class("question-actions").children(
-          Recorder_(h, model, question.id, answers.length > 0 ? "Add to the answer" : "Answer out loud", true),
-          model.composing === question.id
-            ? NoteComposer(h, model, question.id, "Type the answer…")
-            : model.recording?.target !== question.id && model.transcribing !== question.id &&
-              h.div.class("question-links").children(
-                h.button.class("link small").attr("type", "button").on("click", SessionPageMessage.ClickedType({ target: question.id }))
-                  .children("Type instead"),
-                question.status === "open" &&
-                  h.button.class("link small").attr("type", "button").on("click", SessionPageMessage.ClickedSkip({ questionId: question.id }))
-                    .children("Skip"),
-                explanation !== null &&
-                  h.button.class("link small explain-toggle").attrs({ type: "button", "aria-expanded": explaining ? "true" : "false", title: "E" })
-                    .on("click", SessionPageMessage.ToggledExplanation()).children(explaining ? "Hide explanation" : "Explain")
-              )
-        )
-    ),
-    explaining &&
-      h.aside.class("explanation").children(
-        h.iframe.attrs({
-          title: "Explanation",
-          "data-explanation": "",
-          sandbox: "allow-scripts",
-          srcdoc: explanationDocument(explanation, session.language)
-        })
+const QuestionCard = SessionPageDef.fragment(
+  (h, model: Model, session: Session, question: Question, number: number, total: number, isCurrent: boolean) => {
+    const answers = session.transcript.filter((s) => s.questionId === question.id)
+    const recording = model.recording?.target === question.id || model.transcribing === question.id
+    const explanation = isCurrent ? question.explanation ?? null : null
+    const explaining = explanation !== null && model.explanationClosed !== question.id
+    return h.article.key(question.id)
+      .class(
+        "card question",
+        question.status,
+        isCurrent && "current",
+        recording && "recording",
+        explaining && "explaining"
       )
-  )
-})
+      .attr("data-step", `${number} / ${total}`).children(
+        h.div.class("question-number").children(String(number)),
+        h.div.class("question-body").children(
+          h.p.class("question-text").children(Inline(h, question.text)),
+          h.p.class("question-why").children(Inline(h, question.why)),
+          question.codeRefs.length > 0 &&
+            h.ul.class("code-refs").children(
+              question.codeRefs.map((ref, index) =>
+                h.li.key(String(index)).children(
+                  h.a.class("code-ref").attrs({ href: editorLink(session, ref.path, ref.line), title: ref.note })
+                    .children(
+                      h.code(`${ref.path}${ref.line !== null ? `:${ref.line}` : ""}`)
+                    ),
+                  h.span.class("code-note").children(ref.note)
+                )
+              )
+            ),
+          answers.length > 0 &&
+            h.div.class("answers").children(
+              answers.map((answer) => h.blockquote.key(answer.id).children(answer.text))
+            ),
+          question.status === "skipped"
+            ? h.p.class("muted small").children("Skipped")
+            : h.div.class("question-actions").children(
+              Recorder_(h, model, question.id, answers.length > 0 ? "Add to the answer" : "Answer out loud", true),
+              model.composing === question.id
+                ? NoteComposer(h, model, question.id, "Type the answer…")
+                : model.recording?.target !== question.id && model.transcribing !== question.id &&
+                  h.div.class("question-links").children(
+                    h.button.class("link small").attr("type", "button").on(
+                      "click",
+                      SessionPageMessage.ClickedType({ target: question.id })
+                    )
+                      .children("Type instead"),
+                    question.status === "open" &&
+                      h.button.class("link small").attr("type", "button").on(
+                        "click",
+                        SessionPageMessage.ClickedSkip({ questionId: question.id })
+                      )
+                        .children("Skip"),
+                    explanation !== null &&
+                      h.button.class("link small explain-toggle").attrs({
+                        type: "button",
+                        "aria-expanded": explaining ? "true" : "false",
+                        title: "E"
+                      })
+                        .on("click", SessionPageMessage.ToggledExplanation()).children(
+                          explaining ? "Hide explanation" : "Explain"
+                        )
+                  )
+            )
+        ),
+        explaining &&
+          h.aside.class("explanation").children(
+            h.iframe.attrs({
+              title: "Explanation",
+              "data-explanation": "",
+              sandbox: "allow-scripts",
+              srcdoc: explanationDocument(explanation, session.language)
+            })
+          )
+      )
+  }
+)
 
 const DraftSection = SessionPageDef.fragment((h, model: Model, session: Session, busy: boolean) => {
   const drafting = session.agent.status === "drafting"
@@ -524,12 +569,16 @@ const DraftSection = SessionPageDef.fragment((h, model: Model, session: Session,
         h.span.class("published-check").attr("aria-hidden", "true").children("✓"),
         h.h2.class("published-title").children(`#${session.issue.iid} is refined`),
         h.p.class("published-sub").children("Updated in GitLab, with the transcript as a comment."),
-        h.a.class("button primary large").attr("href", AppRoute.Repo.href({ params: { "*": session.issue.projectPath } }))
+        h.a.class("button primary large").attr(
+          "href",
+          AppRoute.Repo.href({ params: { "*": session.issue.projectPath } })
+        )
           .children("Next ticket")
       ),
     h.div.class("section-head").children(
       h.h2.class("section-title").children("Refined ticket"),
-      session.publishedAt !== null && h.span.class("pill pill-ok").children(`Published ${relativeTime(session.publishedAt)}`)
+      session.publishedAt !== null &&
+        h.span.class("pill pill-ok").children(`Published ${relativeTime(session.publishedAt)}`)
     ),
     drafting
       ? AgentWorking(h, "Claude is writing the ticket…", session.agent.activity)
@@ -538,7 +587,9 @@ const DraftSection = SessionPageDef.fragment((h, model: Model, session: Session,
         h.div.children(
           h.strong("Turn the conversation into a ticket."),
           h.p.class("muted small").children(
-            `Written in ${session.language === "nl" ? "Dutch" : "English"}, with scope, acceptance criteria and technical notes.`
+            `Written in ${
+              session.language === "nl" ? "Dutch" : "English"
+            }, with scope, acceptance criteria and technical notes.`
           )
         ),
         h.button.class("button").attr("type", "button").disabled(!canDraft || busy)
@@ -550,24 +601,32 @@ const DraftSection = SessionPageDef.fragment((h, model: Model, session: Session,
         h.h3.class("draft-title").children(session.draft.title),
         Markdown(h, session.draft.description),
         h.div.class("draft-actions").children(
-          h.button.class("button").attr("type", "button").on("click", SessionPageMessage.ClickedEditDraft({ draft: session.draft }))
+          h.button.class("button").attr("type", "button").on(
+            "click",
+            SessionPageMessage.ClickedEditDraft({ draft: session.draft })
+          )
             .children("Edit"),
-          h.button.class("button").attr("type", "button").disabled(busy).on("click", SessionPageMessage.ClickedDraft()).children(
-            "Rewrite"
-          ),
+          h.button.class("button").attr("type", "button").disabled(busy).on("click", SessionPageMessage.ClickedDraft())
+            .children(
+              "Rewrite"
+            ),
           h.span.class("spacer"),
           model.confirmPublish
             ? h.div.class("confirm").children(
               h.span.class("small").children("Replace the issue description on GitLab?"),
-              h.button.class("button small").attr("type", "button").on("click", SessionPageMessage.ClickedCancelPublish()).children(
+              h.button.class("button small").attr("type", "button").on(
+                "click",
+                SessionPageMessage.ClickedCancelPublish()
+              ).children(
                 "Cancel"
               ),
               h.button.class("button small primary").attr("type", "button").disabled(h.isRunning(RunAction))
                 .on("click", SessionPageMessage.ClickedConfirmPublish()).children("Publish")
             )
-            : h.button.class("button primary").attr("type", "button").on("click", SessionPageMessage.ClickedPublish()).children(
-              session.publishedAt === null ? "Publish to GitLab" : "Publish again"
-            )
+            : h.button.class("button primary").attr("type", "button").on("click", SessionPageMessage.ClickedPublish())
+              .children(
+                session.publishedAt === null ? "Publish to GitLab" : "Publish again"
+              )
         ),
         h.p.class("muted small").children(
           "Publishing replaces the issue's title and description, adds the full transcript as a comment and moves it to ready-for-development."
@@ -583,10 +642,13 @@ const DraftEditor = SessionPageDef.fragment((h, draft: Draft) =>
     h.textarea.class("draft-body-input").attrs({ rows: "22", "aria-label": "Description", spellcheck: "true" })
       .value(draft.description).on("input", ({ value }) => SessionPageMessage.UpdatedDraftBody({ description: value })),
     h.div.class("draft-actions").children(
-      h.button.class("button").attr("type", "button").on("click", SessionPageMessage.ClickedCancelEdit()).children("Cancel"),
+      h.button.class("button").attr("type", "button").on("click", SessionPageMessage.ClickedCancelEdit()).children(
+        "Cancel"
+      ),
       h.button.class("button primary").attr("type", "submit").children("Save")
     )
-  ))
+  )
+)
 
 const HtmlSubscriptionKeys = HtmlSubscription.onDocument(
   "keydown",
@@ -690,7 +752,13 @@ export const SessionPageNoDeps = SessionPageDef.make({
 
 export const SessionPage = SessionPageNoDeps.pipe(
   Component.provide(
-    Layer.mergeAll(StartRecording.layer, StopAndTranscribe.layer, CancelRecording.layer, RunAction.layer, GetSession.layer).pipe(
+    Layer.mergeAll(
+      StartRecording.layer,
+      StopAndTranscribe.layer,
+      CancelRecording.layer,
+      RunAction.layer,
+      GetSession.layer
+    ).pipe(
       Layer.provide(Api.layer)
     )
   )

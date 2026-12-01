@@ -6,8 +6,12 @@ export const transcriptNote = (session: Session) => {
   const date = new Date(session.createdAt).toISOString().slice(0, 10)
   const discussion = session.transcript.filter((s) => s.kind === "discussion")
   const questions = session.questions.map((q, i) => {
-    const answers = session.transcript.filter((s) => s.questionId === q.id).map((s) => `> ${s.text.replace(/\n/g, "\n> ")}`)
-    const status = q.status === "skipped" ? (nl ? "_overgeslagen_" : "_skipped_") : answers.join("\n>\n") || (nl ? "_geen antwoord_" : "_no answer_")
+    const answers = session.transcript.filter((s) => s.questionId === q.id).map((s) =>
+      `> ${s.text.replace(/\n/g, "\n> ")}`
+    )
+    const status = q.status === "skipped"
+      ? (nl ? "_overgeslagen_" : "_skipped_")
+      : answers.join("\n>\n") || (nl ? "_geen antwoord_" : "_no answer_")
     return `**${i + 1}. ${q.text}**\n\n${status}`
   })
   return [

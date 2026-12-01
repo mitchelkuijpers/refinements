@@ -7,15 +7,19 @@ export class BadRequest extends Schema.TaggedError<BadRequest, { readonly brand:
   message: Schema.String
 }, { httpApiStatus: 400 }) {}
 
-export class SessionNotFound extends Schema.TaggedError<SessionNotFound, { readonly brand: unique symbol }>()("SessionNotFound", {
-  id: Schema.String
-}, { httpApiStatus: 404 }) {
+export class SessionNotFound
+  extends Schema.TaggedError<SessionNotFound, { readonly brand: unique symbol }>()("SessionNotFound", {
+    id: Schema.String
+  }, { httpApiStatus: 404 })
+{
   override get message() {
     return `Session ${this.id} not found`
   }
 }
 
-export class NoSpeech extends Schema.TaggedError<NoSpeech, { readonly brand: unique symbol }>()("NoSpeech", {}, { httpApiStatus: 422 }) {
+export class NoSpeech
+  extends Schema.TaggedError<NoSpeech, { readonly brand: unique symbol }>()("NoSpeech", {}, { httpApiStatus: 422 })
+{
   override get message() {
     return "Hex didn't hear any speech in that recording."
   }

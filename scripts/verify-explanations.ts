@@ -40,13 +40,19 @@ for (const scheme of ["dark", "light"] as const) {
     }
 
     if (expect.has("svg")) {
-      await frame.waitForSelector("pre.mermaid svg", { timeout: 10_000 }).catch(() => problems.push("no Mermaid diagram"))
+      await frame.waitForSelector("pre.mermaid svg", { timeout: 10_000 }).catch(() =>
+        problems.push("no Mermaid diagram")
+      )
     }
     if (expect.has("canvas")) {
-      await frame.waitForFunction(() => {
-        const canvas = document.querySelector("canvas")
-        return canvas !== null && (window as any).Chart?.getChart(canvas) !== undefined && canvas.height > 0
-      }, null, { timeout: 10_000 }).catch(() => problems.push("no Chart.js chart"))
+      await frame.waitForFunction(
+        () => {
+          const canvas = document.querySelector("canvas")
+          return canvas !== null && (window as any).Chart?.getChart(canvas) !== undefined && canvas.height > 0
+        },
+        null,
+        { timeout: 10_000 }
+      ).catch(() => problems.push("no Chart.js chart"))
     }
     await page.waitForTimeout(400)
 
@@ -64,7 +70,9 @@ for (const scheme of ["dark", "light"] as const) {
     if (result.errors.length > 0) problems.push(`errors: ${result.errors.join("; ")}`)
     if (expect.has("blocked") && result.blocked.length === 0) problems.push("nothing was blocked")
     if (!expect.has("blocked") && result.blocked.length > 0) problems.push(`blocked: ${result.blocked.join("; ")}`)
-    if (inner.scrollWidth > inner.clientWidth + 1) problems.push(`sticks out sideways (${inner.scrollWidth} > ${inner.clientWidth})`)
+    if (inner.scrollWidth > inner.clientWidth + 1) {
+      problems.push(`sticks out sideways (${inner.scrollWidth} > ${inner.clientWidth})`)
+    }
     const scrolls = inner.scrollHeight > inner.clientHeight + 1
     if (expect.has("scrolls") && !scrolls) problems.push("should scroll but doesn't")
     if (!expect.has("scrolls") && scrolls) problems.push(`scrolls (${inner.scrollHeight} > ${inner.clientHeight})`)
@@ -86,7 +94,9 @@ for (const scheme of ["dark", "light"] as const) {
 
 await browser.close()
 await vite?.close()
-console.log(failures.length === 0
-  ? `\nAll ${fixtures.length} explanations pass in dark and light. Screenshots in ${OUT}/`
-  : `\n${failures.length} failure(s). Screenshots in ${OUT}/`)
+console.log(
+  failures.length === 0
+    ? `\nAll ${fixtures.length} explanations pass in dark and light. Screenshots in ${OUT}/`
+    : `\n${failures.length} failure(s). Screenshots in ${OUT}/`
+)
 process.exit(failures.length === 0 ? 0 : 1)
