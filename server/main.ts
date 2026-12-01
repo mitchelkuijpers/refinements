@@ -29,7 +29,10 @@ const main = Effect.gen(function*() {
   const dataDir = yield* xdg("XDG_DATA_HOME", path.join(".local", "share"))
 
   const command = Command.make("refinements", {
-    demo: Flag.Boolean("demo").pipe(Flag.withDescription("fake GitLab and a scripted Claude, no tokens spent")),
+    demo: Flag.Boolean("demo").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription("fake GitLab and a scripted Claude, no tokens spent")
+    ),
     port: Flag.Int("port").pipe(Flag.withDescription("port to listen on (default 5180, or PORT)"), Flag.optional),
     host: Flag.String("host").pipe(Flag.withDescription("host to listen on (default localhost, or HOST)"), Flag.optional),
     open: Flag.Boolean("open").pipe(
