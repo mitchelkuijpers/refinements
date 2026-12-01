@@ -294,6 +294,36 @@ const verifyBiscotti = async () => {
     idle
   )
 
+  fake.setCalendarEvent("Sprint refinement")
+  await app.call("POST", `/sessions/${id}/capture`, { question: null })
+  const renamed = await poll(app, id)
+  check(
+    "a recording Biscotti renamed after a calendar event is still found",
+    (renamed.body as Session).capture?.stage === "recording" && (renamed.body as Session).capture?.meetingId !== null,
+    renamed
+  )
+  fake.setCalendarEvent(undefined)
+  fake.setReadsFail(true)
+  const hiccup = await poll(app, id)
+  const hiccupCapture = (hiccup.body as Session).capture
+  check(
+    "a failed read in Biscotti keeps the capture and passes on what it said",
+    hiccup.status === 200 && hiccupCapture?.stage === "unreachable" && /Try again/.test(hiccupCapture.detail),
+    hiccup
+  )
+  fake.setReadsFail(false)
+  const skipping = await app.call("GET", `/sessions/${id}`)
+  const blocked = await app.call("POST", `/sessions/${id}/publish`)
+  check(
+    "publishing waits for a recording that is still on its way",
+    (skipping.body as Session).capture !== null && blocked.status === 400 && /Biscotti/.test(blocked.body.message),
+    blocked
+  )
+  const before = (skipping.body as Session).transcript.length
+  fake.stop()
+  const late = (await until(() => poll(app, id), (r) => (r.body as Session).capture === null, 10_000)).body as Session
+  check("…and the renamed recording is imported once it is transcribed", late.transcript.length === before + 1, late)
+
   await app.call("POST", `/sessions/${id}/capture`, { question: null })
   await poll(app, id)
   fake.remove()
@@ -318,7 +348,7 @@ const verifyBiscotti = async () => {
   const lostCapture = (lost.body as Session).capture
   check(
     "after 20 s without a matching meeting it says so",
-    lostCapture?.stage === "missing" && /no new meeting called/.test(lostCapture.detail),
+    lostCapture?.stage === "missing" && /hasn't started a new recording/.test(lostCapture.detail),
     lost
   )
   fake.setOnboarding(false)

@@ -97,6 +97,8 @@ export const startFakeBiscotti = async (options: FakeBiscottiOptions = {}) => {
   const meetings: Array<Meeting> = []
   let recording: Meeting | undefined
   let onboarding = options.onboarding ?? false
+  let calendarEvent: string | undefined
+  let readsFail = false
   let port = options.port ?? 8516
 
   const stop = (mode: StopMode = "talk") => {
@@ -119,7 +121,7 @@ export const startFakeBiscotti = async (options: FakeBiscottiOptions = {}) => {
     if (url?.protocol !== "biscotti:" || url.hostname.toLowerCase() !== "record" || onboarding || recording) {
       return undefined
     }
-    const title = url.searchParams.get("title")?.trim() || "Untitled Meeting"
+    const title = calendarEvent ?? (url.searchParams.get("title")?.trim() || "Untitled Meeting")
     recording = { id: randomUUID().toUpperCase(), title, createdAt: Date.now() }
     meetings.push(recording)
     if (options.autoStopSeconds !== undefined) {
@@ -175,6 +177,7 @@ export const startFakeBiscotti = async (options: FakeBiscottiOptions = {}) => {
 
   const getMeeting = (args: Record<string, unknown>) => {
     const meeting = meetings.find((m) => m.id === meetingId(args))
+    if (readsFail) return toolError("Reading the meeting data failed. Try again.")
     if (!meeting) return toolError("No meeting with that id.")
     const transcript = transcriptOf(meeting)
     const speakers = transcript
@@ -354,6 +357,8 @@ export const startFakeBiscotti = async (options: FakeBiscottiOptions = {}) => {
     stop,
     remove,
     setOnboarding: (on: boolean) => (onboarding = on),
+    setCalendarEvent: (title: string | undefined) => (calendarEvent = title),
+    setReadsFail: (on: boolean) => (readsFail = on),
     close: () => new Promise<void>((resolve) => server.close(() => resolve()))
   }
 }

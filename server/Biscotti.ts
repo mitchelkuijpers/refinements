@@ -56,7 +56,10 @@ export class Biscotti extends Context.Service<Biscotti, {
       const call = <A>(mcp: Mcp.McpSession, tool: string, args: Record<string, unknown>, schema: Schema.Codec<A>) =>
         Effect.gen(function*() {
           const result = yield* mcp.callTool(tool, args)
-          if (result.isError) return Option.none<A>()
+          if (result.isError) {
+            if (NOT_THERE.test(result.text)) return Option.none<A>()
+            return yield* new Mcp.McpError({ reason: "refused", message: result.text.trim() || `${tool} failed.` })
+          }
           const payload = result.structured ??
             (yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown))(result.text).pipe(
               Effect.orElseSucceed(() => undefined)
@@ -77,10 +80,13 @@ export class Biscotti extends Context.Service<Biscotti, {
           { after: capture.startedAt, limit: 50 },
           Meetings
         )
-        const ours = Option.getOrElse(found, () => ({ results: [] })).results
-          .filter((meeting) => meeting.title.trim() === capture.title)
-          .sort((a, b) => a.date.localeCompare(b.date))
-        return ours[0]?.id ?? null
+        const started = new Date(capture.startedAt).getTime()
+        const since = Option.getOrElse(found, () => ({ results: [] })).results
+          .map((meeting) => ({ ...meeting, at: new Date(meeting.date).getTime() }))
+          .sort((a, b) => a.at - b.at)
+        const ours = since.find((meeting) => meeting.title.trim() === capture.title) ??
+          since.find((meeting) => meeting.at - started <= RENAMED_WITHIN_MS)
+        return ours?.id ?? null
       })
 
       const waiting = (stage: CaptureStage, meetingId: string | null, detail = ""): CaptureCheck => ({
@@ -131,7 +137,7 @@ export class Biscotti extends Context.Service<Biscotti, {
                 : waiting(
                   "missing",
                   null,
-                  `Biscotti has no new meeting called “${capture.title}”. It may still be in onboarding, lack permission to record, or have been recording something else already.`
+                  `Biscotti hasn't started a new recording since you pressed record. It may still be in onboarding, lack permission to record, or have been recording something else already.`
                 )
             }
             const meeting = yield* call(mcp, "biscotti_get_meeting", { id: meetingId }, Meeting)
@@ -163,6 +169,10 @@ export class Biscotti extends Context.Service<Biscotti, {
 export const DEFAULT_MCP_URL = "http://127.0.0.1:8516/mcp"
 
 const MISSING_AFTER_MS = 20_000
+
+const RENAMED_WITHIN_MS = 120_000
+
+const NOT_THERE = /no meeting with that id|no transcript yet/i
 
 const Meetings = Schema.Struct({
   results: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String, date: Schema.String }))

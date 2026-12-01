@@ -368,17 +368,24 @@ export class Refinements extends Context.Service<Refinements, {
         saveDraft: (id, draft) => store.update(id, (s) => ({ ...s, draft })),
 
         skip: (id, questionId) =>
-          store.update(id, (s) => ({
-            ...s,
-            questions: s.questions.map((q) =>
-              q.id === questionId && q.status === "open" ? { ...q, status: "skipped" as const } : q
-            )
-          })).pipe(Effect.flatMap((session) => startNextRoundOnceAllAnswered(session, questionId))),
+          store.update(id, (s) =>
+            s.capture?.questionId === questionId ? s : {
+              ...s,
+              questions: s.questions.map((q) =>
+                q.id === questionId && q.status === "open" ? { ...q, status: "skipped" as const } : q
+              )
+            }).pipe(Effect.flatMap((session) => startNextRoundOnceAllAnswered(session, questionId))),
 
         setLanguage: (id, language) => store.update(id, (s) => ({ ...s, language })),
 
         publish: Effect.fn("Refinements.publish")(function*(id) {
           const session = yield* store.load(id)
+          if (session.capture) {
+            return yield* new BadRequest({
+              message:
+                "A recording is still on its way from Biscotti. Wait for its transcript, or press “Don't import” first."
+            })
+          }
           if (!session.draft) return yield* new BadRequest({ message: "Draft the refined ticket first." })
           if (!here(session)) {
             return yield* new BadRequest({

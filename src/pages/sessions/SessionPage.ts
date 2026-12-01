@@ -242,7 +242,11 @@ const sessionOf = ($: { readonly queries: { readonly session: AsyncResult.AsyncR
   AsyncResult.isSuccess($.queries.session) ? $.queries.session.value : null
 
 const engineOf = ($: { readonly queries: { readonly config: AsyncResult.AsyncResult<Config, ApiError> } }) =>
-  AsyncResult.isSuccess($.queries.config) ? $.queries.config.value.transcriber.engine : null
+  AsyncResult.isSuccess($.queries.config)
+    ? $.queries.config.value.transcriber.engine
+    : AsyncResult.isFailure($.queries.config)
+    ? "hex"
+    : null
 
 const startRecording = (target: string) =>
   SessionPageDef.update(($) =>
@@ -694,6 +698,7 @@ const QuestionCard = SessionPageDef.fragment(
               model.composing === question.id
                 ? NoteComposer(h, model, question.id, "Type the answer…")
                 : model.recording?.target !== question.id && model.transcribing !== question.id &&
+                  session.capture?.questionId !== question.id && model.starting !== question.id &&
                   h.div.class("question-links").children(
                     h.button.class("link small").attr("type", "button").on(
                       "click",

@@ -100,6 +100,11 @@ export const connect = Effect.fn("Mcp.connect")(function*(
       Effect.mapError((error) => new McpError({ reason: "unreachable", message: error.message }))
     )
 
+  const patiently = Effect.timeoutOrElse({
+    duration: "15 seconds",
+    orElse: () => Effect.fail(new McpError({ reason: "unreachable", message: "No answer within 15 seconds." }))
+  })
+
   const request = Effect.fnUntraced(
     function*(method: string, params: Record<string, unknown>) {
       const id = ++nextId
@@ -113,10 +118,7 @@ export const connect = Effect.fn("Mcp.connect")(function*(
       if (reply.error !== undefined) return yield* new McpError({ reason: "refused", message: reply.error.message })
       return { result: reply.result, response }
     },
-    Effect.timeoutOrElse({
-      duration: "15 seconds",
-      orElse: () => Effect.fail(new McpError({ reason: "unreachable", message: "No answer within 15 seconds." }))
-    })
+    patiently
   )
 
   const hello = yield* request("initialize", { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo })
@@ -129,7 +131,8 @@ export const connect = Effect.fn("Mcp.connect")(function*(
     ...(sessionId === undefined ? {} : { "mcp-session-id": sessionId })
   }
   yield* post({ method: "notifications/initialized" }).pipe(
-    Effect.flatMap((response) => Effect.ignore(response.text))
+    Effect.flatMap((response) => Effect.ignore(response.text)),
+    patiently
   )
 
   return {
