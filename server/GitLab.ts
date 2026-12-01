@@ -80,8 +80,11 @@ const GitLabProject = Schema.Struct({
 const GitLabListedIssue = Schema.Struct({
   iid: Schema.Int,
   title: Schema.String,
-  web_url: Schema.String,
-  project_id: Schema.Int
+  web_url: Schema.String
+})
+
+const GitLabIssueStatistics = Schema.Struct({
+  statistics: Schema.Struct({ counts: Schema.Struct({ opened: Schema.Int }) })
 })
 
 const GitLabLink = Schema.Struct({
@@ -187,21 +190,16 @@ const layerLive = Layer.effect(
           per_page: "30",
           ...(search.trim() !== "" ? { search: search.trim() } : {})
         }
-        const [projects, issues] = yield* Effect.all([
-          get(Schema.Array(GitLabProject), "/projects", query),
-          get(Schema.Array(GitLabListedIssue), "/issues", {
-            scope: "all",
-            state: "opened",
-            labels: labels.toRefine,
-            per_page: "100"
-          })
-        ], { concurrency: 2 })
-        return projects.map((project) => ({
-          path: project.path_with_namespace,
-          name: project.name,
-          group: project.namespace.full_path,
-          toRefine: issues.filter((issue) => issue.project_id === project.id).length
-        }))
+        const projects = yield* get(Schema.Array(GitLabProject), "/projects", query)
+        return yield* Effect.forEach(projects, (project) =>
+          get(GitLabIssueStatistics, `/projects/${project.id}/issues_statistics`, { labels: labels.toRefine }).pipe(
+            Effect.map((stats) => ({
+              path: project.path_with_namespace,
+              name: project.name,
+              group: project.namespace.full_path,
+              toRefine: stats.statistics.counts.opened
+            }))
+          ), { concurrency: 8 })
       }),
       listCandidates: Effect.fn("GitLab.listCandidates")(function*(projectPath) {
         const issues = yield* get(Schema.Array(GitLabListedIssue), `/projects/${encodeURIComponent(projectPath)}/issues`, {
