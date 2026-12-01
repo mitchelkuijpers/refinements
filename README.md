@@ -44,7 +44,7 @@ mise run dev           # http://localhost:5180
 
 `mise run demo` starts it without GitLab or Claude, and `mise run check` runs the typecheck and the explanation checks.
 
-Without mise: Node 26 and pnpm, then `pnpm install`, `cp .env.example .env` and `pnpm dev`. Also needs [Hex](https://github.com/anomalyco/hex) with its `hex` CLI on `PATH` (or `HEX_BIN`), and Claude credentials (`ANTHROPIC_API_KEY` or a Claude Code login). The home page shows whether Hex and GitLab are reachable.
+Without mise: Node 26 and pnpm, then `pnpm install`, `cp .env.example .env` and `pnpm dev`. Also needs [Hex](https://github.com/anomalyco/hex) in Applications (or its `hex` CLI on `PATH`, or `HEX_BIN`), and Claude credentials (`ANTHROPIC_API_KEY` or a Claude Code login). The home page shows whether Hex and GitLab are reachable.
 
 ## Layout
 
