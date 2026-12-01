@@ -26,12 +26,15 @@ Every round resumes the same agent session, so what Claude learned about the cod
 ## Run it (on the Mac with Hex)
 
 ```sh
-pnpm install
-cp .env.example .env   # set GITLAB_TOKEN (scope: api)
-pnpm dev               # http://localhost:5180
+mise install           # Node 26 and pnpm, from mise.toml
+mise run setup         # packages, Playwright's Chromium, .env from the example
+                       # then set GITLAB_TOKEN (scope: api) in .env
+mise run dev           # http://localhost:5180
 ```
 
-Needs Node 22+, [Hex](https://github.com/anomalyco/hex) with its `hex` CLI on `PATH` (or `HEX_BIN`), and Claude credentials (`ANTHROPIC_API_KEY` or a Claude Code login). The home page shows whether Hex and GitLab are reachable.
+`mise run demo` starts it without GitLab or Claude, and `mise run check` runs the typecheck and the explanation checks.
+
+Without mise: Node 26 and pnpm, then `pnpm install`, `cp .env.example .env` and `pnpm dev`. Also needs [Hex](https://github.com/anomalyco/hex) with its `hex` CLI on `PATH` (or `HEX_BIN`), and Claude credentials (`ANTHROPIC_API_KEY` or a Claude Code login). The home page shows whether Hex and GitLab are reachable.
 
 ## Layout
 
