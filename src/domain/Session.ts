@@ -1,11 +1,13 @@
 import { Query } from "@effect/ui"
-import { Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { Capture, Transcriber } from "./Capture.ts"
+import { Provider } from "./Provider.ts"
 
 export const Language = Schema.Literals(["nl", "en"])
 export type Language = typeof Language.Type
 
 export const Issue = Schema.Struct({
+  provider: Provider.pipe(Schema.withDecodingDefaultKey(Effect.succeed("gitlab"))),
   webUrl: Schema.String,
   projectPath: Schema.String,
   iid: Schema.Finite,
@@ -99,7 +101,8 @@ export const SessionSummary = Schema.Struct({
 export type SessionSummary = typeof SessionSummary.Type
 
 export const Config = Schema.Struct({
-  gitlabConfigured: Schema.Boolean,
+  provider: Provider,
+  trackerConfigured: Schema.Boolean,
   transcriber: Transcriber,
   defaultRepoPath: Schema.String
 })

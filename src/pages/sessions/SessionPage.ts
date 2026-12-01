@@ -1,4 +1,5 @@
 import { type Capture, recordsByItself, transcriberName, turnsOf } from "#domain/Capture"
+import { providerName } from "#domain/Provider"
 import {
   ApiError,
   type Config,
@@ -738,7 +739,9 @@ const DraftSection = SessionPageDef.fragment((h, model: Model, session: Session,
       h.div.class("published").children(
         h.span.class("published-check").attr("aria-hidden", "true").children("✓"),
         h.h2.class("published-title").children(`#${session.issue.iid} is refined`),
-        h.p.class("published-sub").children("Updated in GitLab, with the transcript as a comment."),
+        h.p.class("published-sub").children(
+          `Updated in ${providerName(session.issue.provider)}, with the transcript as a comment.`
+        ),
         h.a.class("button primary large").attr(
           "href",
           AppRoute.Repo.href({ params: { "*": session.issue.projectPath } })
@@ -783,7 +786,9 @@ const DraftSection = SessionPageDef.fragment((h, model: Model, session: Session,
           h.span.class("spacer"),
           model.confirmPublish
             ? h.div.class("confirm").children(
-              h.span.class("small").children("Replace the issue description on GitLab?"),
+              h.span.class("small").children(
+                `Replace the issue description on ${providerName(session.issue.provider)}?`
+              ),
               h.button.class("button small").attr("type", "button").on(
                 "click",
                 SessionPageMessage.ClickedCancelPublish()
@@ -795,7 +800,7 @@ const DraftSection = SessionPageDef.fragment((h, model: Model, session: Session,
             )
             : h.button.class("button primary").attr("type", "button").on("click", SessionPageMessage.ClickedPublish())
               .children(
-                session.publishedAt === null ? "Publish to GitLab" : "Publish again"
+                session.publishedAt === null ? `Publish to ${providerName(session.issue.provider)}` : "Publish again"
               )
         ),
         h.p.class("muted small").children(
