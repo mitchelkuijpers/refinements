@@ -1,0 +1,20 @@
+# Every pull request and every push to main: typecheck and build.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Node and pnpm from mise.toml, the same versions as locally.
+      - uses: jdx/mise-action@v2
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm build
