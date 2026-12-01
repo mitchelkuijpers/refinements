@@ -2,8 +2,6 @@ import { Cause } from "effect"
 import type { Language } from "#domain/Session"
 import type { Html } from "@effect/ui/html"
 
-// Small stateless view functions shared by the pages.
-
 export const LanguageToggle = <M>(
   h: Html.H<M>,
   language: Language,
@@ -21,7 +19,6 @@ export const LanguageToggle = <M>(
     )
   )
 
-// A ring that fills as the ticket gets ready to build.
 export const Readiness = <M>(h: Html.H<M>, value: number, size: "small" | "large", note = "") => {
   const radius = size === "large" ? 30 : 16
   const stroke = size === "large" ? 4 : 3.5
@@ -85,7 +82,6 @@ export const SparkIcon = <M>(h: Html.H<M>) =>
     })
   )
 
-// The message of a failed query, for showing next to it.
 export const failureMessage = (cause: Cause.Cause<unknown>) => {
   const error = Cause.squash(cause)
   return error instanceof Error ? error.message : String(error)

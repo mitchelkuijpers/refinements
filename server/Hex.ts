@@ -2,21 +2,13 @@ import { Config, Context, Duration, Effect, FileSystem, Layer, Option, Path, Ref
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { HexError } from "../src/domain/Api.ts"
 
-// Transcription goes through Hex's CLI: `hex transcribe <file>` uses the
-// running Hex app (and its Parakeet v3 model) over Hex's local API, or starts
-// an embedded service when Hex isn't running. It decodes WebM/Opus and MP4
-// itself, so the browser's MediaRecorder output goes in as-is.
-
 export interface HexStatus {
   readonly available: boolean
   readonly detail: string
 }
 
 export class Hex extends Context.Service<Hex, {
-  // Whether the CLI runs. Remembered once it does; re-checked while it
-  // doesn't, since someone may have just started Hex.
   readonly status: Effect.Effect<HexStatus>
-  // The text Hex heard, or "" when it heard no speech at all.
   readonly transcribe: (audio: Uint8Array, mime: string) => Effect.Effect<string, HexError>
 }>()("refinements/Hex") {
   static readonly layer = Layer.effect(
@@ -27,8 +19,6 @@ export class Hex extends Context.Service<Hex, {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
       const model = yield* Config.String("HEX_MODEL").pipe(Config.option)
 
-      // HEX_BIN when set, else the CLI inside the installed app (Hex doesn't
-      // put it on PATH), else `hex` on PATH.
       const home = yield* Config.String("HOME").pipe(Config.withDefault(""))
       const appBins = ["/Applications", path.join(home, "Applications")].map((dir) =>
         path.join(dir, "Hex.app", "Contents", "MacOS", "hex")
@@ -48,7 +38,6 @@ export class Hex extends Context.Service<Hex, {
       const text = (stream: Stream.Stream<Uint8Array, unknown>) =>
         stream.pipe(Stream.decodeText(), Stream.mkString, Effect.orElseSucceed(() => ""))
 
-      // Hex's exit code matters (4: no speech), so a non-zero exit isn't an error here.
       const exec = (args: ReadonlyArray<string>, timeout: Duration.Input) =>
         Effect.gen(function*() {
           const file = yield* bin
@@ -94,8 +83,7 @@ export class Hex extends Context.Service<Hex, {
             ["transcribe", file, ...Option.match(model, { onNone: () => [], onSome: (m) => ["--model", m] })],
             "10 minutes"
           )
-          // Exit 4: Hex heard no speech at all.
-          if (code === 4) return ""
+          if (code === noSpeechExitCode) return ""
           if (code !== 0) return yield* new HexError({ message: stderr || `hex transcribe exited with ${code}` })
           return stdout
         }, Effect.scoped, Effect.catchTag("PlatformError", (error) => Effect.fail(new HexError({ message: error.message }))))
@@ -103,6 +91,8 @@ export class Hex extends Context.Service<Hex, {
     })
   )
 }
+
+const noSpeechExitCode = 4
 
 const extensionFor = (mime: string) =>
   mime.includes("webm") ? "webm"

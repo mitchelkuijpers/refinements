@@ -1,8 +1,5 @@
 import { Context, Effect, Layer, Queue, Schema, Stream } from "effect"
 
-// The laptop's microphone. One recording at a time: start, watch the level
-// while the team talks, stop to get the audio back for Hex to transcribe.
-
 export class RecorderError extends Schema.TaggedError<RecorderError, { readonly brand: unique symbol }>()("RecorderError", {
   message: Schema.String
 }) {}
@@ -94,8 +91,6 @@ export class Recorder extends Context.Service<Recorder, {
       release()
     })
 
-    // The loudness of the last ~50 ms, eased so quiet speech still moves the
-    // meter. Ends with the recording.
     const levels = Stream.callback<Level>((queue) =>
       Effect.gen(function*() {
         const buffer = new Float32Array(1024)

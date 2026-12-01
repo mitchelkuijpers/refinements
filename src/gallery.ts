@@ -1,6 +1,3 @@
-// Dev page at /explanations.html: every fixture in a real explanation panel,
-// at the width it gets next to a question. `pnpm verify:explanations` reads
-// window.explanationResults from here.
 import { explanationDocument, followExplanationFrames, type ExplanationReport } from "./components/Explanation.ts"
 import { fixtures } from "./components/Explanation.fixtures.ts"
 import "./styles.css"

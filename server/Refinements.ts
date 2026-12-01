@@ -8,11 +8,6 @@ import { Hex } from "./Hex.ts"
 import { SessionStore, type StoredSession } from "./SessionStore.ts"
 import { transcriptNote } from "./TranscriptNote.ts"
 
-// What the team does in a refinement: pick a project and a ticket, talk,
-// answer Claude's questions, and publish the refined ticket. Agent runs take
-// a while, so they run in the background: the call answers at once with the
-// session "grilling" or "drafting", and the UI polls until it settles.
-
 export class Refinements extends Context.Service<Refinements, {
   readonly config: Effect.Effect<AppConfig>
   readonly projects: (search: string) => Effect.Effect<ReadonlyArray<Project>, GitLabError>
@@ -42,13 +37,11 @@ export class Refinements extends Context.Service<Refinements, {
       const path = yield* Path.Path
       const defaultRepoPath = yield* Config.String("REPO_PATH").pipe(Config.withDefault(""))
       const home = yield* Config.String("HOME").pipe(Config.withDefault("~"))
-      // One agent run per session at a time; they stop with the server.
-      const runs = yield* FiberMap.make<string>()
+      const oneAgentRunPerSession = yield* FiberMap.make<string>()
 
       const now = Effect.map(Effect.clockWith((clock) => clock.currentTimeMillis), (ms) => new Date(ms).toISOString())
 
-      // In the team's own time zone, not UTC.
-      const isToday = (iso: string | null, today: string) =>
+      const isSameLocalDay = (iso: string | null, today: string) =>
         iso !== null && new Date(iso).toDateString() === new Date(today).toDateString()
 
       const addSegment = (id: string, text: string, durationMs: number, questionId: string | null) =>
@@ -130,7 +123,7 @@ export class Refinements extends Context.Service<Refinements, {
         }))
         const work = kind === "grilling" ? grill(id) : draft(id)
         yield* FiberMap.run(
-          runs,
+          oneAgentRunPerSession,
           id,
           work.pipe(
             Effect.tapCause((cause) => Effect.logError(`The agent failed ${kind}`, cause)),
@@ -148,10 +141,7 @@ export class Refinements extends Context.Service<Refinements, {
         return started
       })
 
-      // The grill is a conversation: once the team has answered or skipped
-      // every question of the round, the next round starts without anyone
-      // clicking.
-      const continueGrilling = (session: StoredSession, questionId: string | null) => {
+      const startNextRoundOnceAllAnswered = (session: StoredSession, questionId: string | null) => {
         const roundDone = questionId !== null && session.questions.length > 0 &&
           session.questions.every((q) => q.status !== "open")
         return roundDone && session.agent.status === "idle" && session.draft === null
@@ -167,7 +157,6 @@ export class Refinements extends Context.Service<Refinements, {
           defaultRepoPath
         })),
 
-        // The project of the most recent session is the one the team was on.
         projects: (search) =>
           Effect.all([gitlab.listProjects(search), store.all], { concurrency: 2 }).pipe(
             Effect.map(([found, sessions]) => {
@@ -190,7 +179,7 @@ export class Refinements extends Context.Service<Refinements, {
               sessionId: here.find((s) => s.issue.iid === c.iid && s.publishedAt === null)?.id ?? null
             })),
             refinedToday: here
-              .filter((s) => isToday(s.publishedAt, today))
+              .filter((s) => isSameLocalDay(s.publishedAt, today))
               .map((s) => ({ iid: s.issue.iid, title: s.issue.title, sessionId: s.id }))
           }
         }),
@@ -204,7 +193,6 @@ export class Refinements extends Context.Service<Refinements, {
               blockedBy: c.blockedBy.map((b) => b.reference)
             })), { concurrency: 8 })
           const result = yield* claude.triage(inputs, language)
-          // Keep only issues that exist, each once.
           const known = new Set(candidates.map((c) => c.iid))
           const seen = new Set<number>()
           return {
@@ -218,7 +206,6 @@ export class Refinements extends Context.Service<Refinements, {
 
         create: Effect.fn("Refinements.create")(function*(input) {
           const issue = yield* gitlab.fetchIssue(input.issue)
-          // Picking an issue that already has an open session continues it.
           const open = (yield* store.all).find((s) => reference(s.issue) === reference(issue) && s.publishedAt === null)
           if (open) return open
           const requested = input.repoPath.trim()
@@ -246,13 +233,13 @@ export class Refinements extends Context.Service<Refinements, {
           const text = yield* hex.transcribe(audio, mime)
           if (text === "") return yield* new NoSpeech()
           const session = yield* addSegment(id, text, durationMs, questionId)
-          return yield* continueGrilling(session, questionId)
+          return yield* startNextRoundOnceAllAnswered(session, questionId)
         }),
 
         note: Effect.fn("Refinements.note")(function*(id, text, questionId) {
           if (text.trim() === "") return yield* new BadRequest({ message: "Write something first." })
           const session = yield* addSegment(id, text.trim(), 0, questionId)
-          return yield* continueGrilling(session, questionId)
+          return yield* startNextRoundOnceAllAnswered(session, questionId)
         }),
 
         startAgent,
@@ -265,12 +252,10 @@ export class Refinements extends Context.Service<Refinements, {
             questions: s.questions.map((q) =>
               q.id === questionId && q.status === "open" ? { ...q, status: "skipped" as const } : q
             )
-          })).pipe(Effect.flatMap((session) => continueGrilling(session, questionId))),
+          })).pipe(Effect.flatMap((session) => startNextRoundOnceAllAnswered(session, questionId))),
 
         setLanguage: (id, language) => store.update(id, (s) => ({ ...s, language })),
 
-        // Replaces the issue's title and description, adds the transcript as
-        // a comment, and moves the issue to the refined label.
         publish: Effect.fn("Refinements.publish")(function*(id) {
           const session = yield* store.load(id)
           if (!session.draft) return yield* new BadRequest({ message: "Draft the refined ticket first." })

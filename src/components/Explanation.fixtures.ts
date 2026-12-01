@@ -1,13 +1,3 @@
-// Example explanations covering everything the frame styles or loads, plus
-// the edge cases. The gallery (/explanations.html) shows them all, and
-// `pnpm verify:explanations` checks them in dark and light.
-//
-// expect:
-//   svg      Mermaid rendered a diagram
-//   canvas   Chart.js drew something
-//   scrolls  taller than the cap, so the frame must scroll
-//   blocked  the sandbox must block at least one request or script
-
 export interface ExplanationFixture {
   readonly name: string
   readonly html: string

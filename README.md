@@ -67,4 +67,8 @@ Server and UI are both [Effect v4](https://effect.website/docs/v4/getting-starte
   - `services/Api.ts`: the UI's client for the API
   - `services/Recorder.ts`: the microphone (MediaRecorder + level meter)
 
+Claude's explanations are freeform HTML, so they render in an iframe with `sandbox="allow-scripts"` and no `allow-same-origin`: their scripts run in an opaque origin and can't read the app, its cookies or its API. A CSP blocks every request except Mermaid, Chart.js and the fonts, and `postMessage` is the only channel out (`src/components/Explanation.ts`).
+
+The code has no comments: names, types and small functions carry the intent, and `local/no-comments` (`lint/no-comments.js`) fails the lint on any comment except tool directives such as `oxlint-disable` or `@ts-expect-error`. `pnpm lint --fix` removes them.
+
 `pnpm typecheck` runs TypeScript through [`@effect/tsgo`](https://github.com/Effect-TS/tsgo), which adds Effect's own diagnostics. `pnpm lint` runs [Oxlint](https://oxc.rs) with Effect's rules (the `recommended` preset from `@effect/tsgo`, see `.oxlintrc.json`), and any warning fails it. Its `outdated-api` rule flags Effect APIs that were removed or renamed in v4. For the same diagnostics in your editor, point it at `node_modules/.bin/effect-tsgo` as its TypeScript server (`effect-tsgo tsc --lsp --stdio`).

@@ -6,11 +6,6 @@ import { CodeRef, Draft, type Issue, type Language, type Session } from "../src/
 import { DemoMode } from "./Demo.ts"
 import type { StoredSession } from "./SessionStore.ts"
 
-// The grilling agent is Claude Code running read-only in the project's
-// checkout. Every round resumes the same agent session, so what it learned
-// about the code in round one is still there in round five.
-
-// One round of questions, as Claude answers it (see GRILL_SCHEMA).
 export const GrillOutput = Schema.Struct({
   questions: Schema.Array(Schema.Struct({
     question: Schema.String,
@@ -23,13 +18,11 @@ export const GrillOutput = Schema.Struct({
 })
 export type GrillOutput = typeof GrillOutput.Type
 
-// "Help me pick": the waiting issues, without the code.
 export interface TriageInput {
   readonly issue: Issue
   readonly blockedBy: ReadonlyArray<string>
 }
 
-// What the agent is doing right now, e.g. "Reading src/orders/cancel.ts".
 export type OnActivity = (line: string) => Effect.Effect<void>
 
 export interface AgentRun<A> {
@@ -42,7 +35,6 @@ export class Claude extends Context.Service<Claude, {
   readonly draft: (session: StoredSession, onActivity: OnActivity) => Effect.Effect<AgentRun<Draft>, ClaudeError>
   readonly triage: (inputs: ReadonlyArray<TriageInput>, language: Language) => Effect.Effect<Triage, ClaudeError>
 }>()("refinements/Claude") {
-  // DEMO=1 swaps in a scripted Claude (server/ClaudeFake.ts).
   static readonly layer = Layer.unwrap(Effect.gen(function*() {
     if (yield* DemoMode) return (yield* Effect.promise(() => import("./ClaudeFake.ts"))).layer
     return layerLive
@@ -224,7 +216,6 @@ const describeTool = (path: Path.Path, cwd: string, name: string, input: Record<
     case "Grep":
       return `Searching for “${text(input.pattern)}”${input.path ? ` in ${rel(input.path)}` : ""}`
     case "Glob": {
-      // A bare wildcard says nothing; name what it looks for, or just "files".
       const pattern = text(input.pattern)
       return /^[*/.]*$/.test(pattern) ? "Looking through the files" : `Looking for ${pattern}`
     }
@@ -269,9 +260,6 @@ const layerLive = Layer.effect(
     const path = yield* Path.Path
     const model = yield* Config.String("CLAUDE_MODEL").pipe(Config.withDefault("claude-opus-5-5"))
 
-    // One agent run: the SDK's messages as a Stream, the tools it uses as
-    // activity, and its structured answer decoded with `schema`. Interrupting
-    // the fiber aborts the agent.
     const run = <A>(
       prompt: string,
       options: Options,
@@ -279,8 +267,6 @@ const layerLive = Layer.effect(
       onMessage: (message: SDKMessage) => Effect.Effect<void>
     ) =>
       Effect.gen(function*() {
-        // The SDK takes a controller rather than a signal.
-        // @effect-diagnostics-next-line abortControllerInEffect:off
         const abort = new AbortController()
         yield* Effect.addFinalizer(() => Effect.sync(() => abort.abort()))
         let agentSessionId: string | undefined
@@ -318,7 +304,6 @@ const layerLive = Layer.effect(
         tools: ["Read", "Grep", "Glob"],
         allowedTools: ["Read", "Grep", "Glob"],
         permissionMode: "dontAsk",
-        // Pick up the project's CLAUDE.md, but not the developer's own settings.
         settingSources: ["project"],
         systemPrompt: { type: "preset", preset: "claude_code", append: systemAppend(session.language) },
         outputFormat: { type: "json_schema", schema: jsonSchema },
@@ -333,9 +318,7 @@ const layerLive = Layer.effect(
           )
           : Effect.void)
 
-    // Resume the agent's session when there is one; if it's gone (another
-    // machine, a cleared ~/.claude), start over with the full context.
-    const withResume = <A>(
+    const resumeOrStartFresh = <A>(
       session: StoredSession,
       fresh: string,
       resumed: string,
@@ -359,11 +342,11 @@ const layerLive = Layer.effect(
 
     return Claude.of({
       grill: (session, onActivity) =>
-        withResume(session, firstPrompt(session), nextPrompt(session), GRILL_SCHEMA, GrillOutput, onActivity).pipe(
+        resumeOrStartFresh(session, firstPrompt(session), nextPrompt(session), GRILL_SCHEMA, GrillOutput, onActivity).pipe(
           Effect.withSpan("Claude.grill")
         ),
       draft: (session, onActivity) =>
-        withResume(session, draftPrompt(session), draftPrompt(session), DRAFT_SCHEMA, Draft, onActivity).pipe(
+        resumeOrStartFresh(session, draftPrompt(session), draftPrompt(session), DRAFT_SCHEMA, Draft, onActivity).pipe(
           Effect.withSpan("Claude.draft")
         ),
       triage: (inputs, language) => {

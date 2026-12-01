@@ -4,9 +4,6 @@ import { ApiError, type Config, type Language, type Session, type SessionSummary
 import { Context, Effect, Layer, Schema } from "effect"
 import { HttpApiClient } from "effect/http-api"
 
-// All of the UI's I/O to our own server goes through this service. Commands
-// and queries capture it; components never see it. The client comes from the
-// same API definition the server implements (src/domain/Api.ts).
 export class Api extends Context.Service<Api, {
   readonly config: Effect.Effect<Config, ApiError>
   readonly sessions: Effect.Effect<ReadonlyArray<SessionSummary>, ApiError>
@@ -29,8 +26,6 @@ export class Api extends Context.Service<Api, {
     Effect.gen(function*() {
       const { sessions, system } = yield* HttpApiClient.make(RefinementsApi)
 
-      // The server's own errors carry a message for the team; anything else
-      // means we couldn't talk to it.
       const isServerError = Schema.is(ServerError)
       const call = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, ApiError> =>
         Effect.mapError(effect, (error) =>
