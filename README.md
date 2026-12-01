@@ -12,11 +12,14 @@ GitLab issue ──▶ talk (Hex · Parakeet v3, local) ──▶ Claude reads t
 
 ## How a session goes
 
-1. **Start**: paste a GitLab issue URL, optionally a local checkout (otherwise the issue's project is cloned into `.repos/`), and pick the ticket language (Nederlands / English).
-2. **Talk**: press the big red button (or the space bar) and discuss the ticket. Hex transcribes each recording locally.
-3. **Grill**: Claude (Agent SDK, read-only `Read`/`Grep`/`Glob` in the checkout) reads the issue, the comments and what you said, explores the code, and asks concrete questions with file references. Answer each one out loud, type it, or skip it. When a round is done, the next one starts by itself; the readiness ring shows how close the ticket is to ready.
-4. **Draft**: "Write the ticket" turns everything into a GitLab Markdown description with goal, scope, out of scope, acceptance criteria, technical notes and open questions. Edit it if you want.
-5. **Publish**: replaces the issue's title and description and adds the questions, answers and discussion as a collapsible comment.
+1. **Pick a repository**: your GitLab projects, most recently active first, with how many issues carry the `ready-for-refinement` label. The app stays on it until you click Change. Pasting an issue link still works as a shortcut.
+2. **Pick a ticket**: the labelled issues, with their open "is blocked by" links (GitLab Premium). "Help me pick" has Claude read the issues (not the code) and suggest an order, marking ones that are unclear or too big. The project is cloned into `.repos/` (or `REPO_PATH` is used), and the ticket language is Nederlands or English.
+3. **Talk**: press the big red button (or the space bar) and discuss the ticket. Hex transcribes each recording locally.
+4. **Grill**: Claude (Agent SDK, read-only `Read`/`Grep`/`Glob` in the checkout) reads the issue, the comments and what you said, explores the code, and asks concrete questions with file references. Answer each one out loud, type it, or skip it. When a round is done, the next one starts by itself; the readiness ring shows how close the ticket is to ready.
+5. **Draft**: "Write the ticket" turns everything into a GitLab Markdown description with goal, scope, out of scope, acceptance criteria, technical notes and open questions. Edit it if you want.
+6. **Publish**: replaces the issue's title and description, adds the questions, answers and discussion as a collapsible comment, and swaps `ready-for-refinement` for `ready-for-development`. Then on to the next ticket.
+
+To try it without tokens, run `DEMO=1 pnpm dev`: a small fake GitLab with example projects and issues, and a scripted Claude, so no tokens are spent.
 
 Every round resumes the same agent session, so what Claude learned about the code in round one is still there in round five.
 

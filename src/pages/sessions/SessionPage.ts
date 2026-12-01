@@ -235,7 +235,9 @@ const SessionView = SessionPageDef.fragment((h, model: Model, session: Session) 
   return h.div.class("session").children(
     h.header.class("session-header").children(
       h.div.class("session-heading").children(
-        h.a.class("back").attr("href", AppRoute.Home.href()).children("← All sessions"),
+        h.a.class("back").attr("href", AppRoute.Repo.href({ params: { "*": session.issue.projectPath } })).children(
+          `← ${session.issue.projectPath.split("/").at(-1)}`
+        ),
         h.a.class("ref").attrs({ href: session.issue.webUrl, target: "_blank", rel: "noreferrer" }).children(
           reference(session.issue),
           " ↗"
@@ -534,6 +536,14 @@ const DraftSection = SessionPageDef.fragment((h, model: Model, session: Session,
   const drafting = session.agent.status === "drafting"
   const canDraft = session.transcript.length > 0
   return h.section.class("draft").children(
+    session.publishedAt !== null && model.editing === null &&
+      h.div.class("published").children(
+        h.span.class("published-check").attr("aria-hidden", "true").children("✓"),
+        h.h2.class("published-title").children(`#${session.issue.iid} is refined`),
+        h.p.class("published-sub").children("Updated in GitLab, with the transcript as a comment."),
+        h.a.class("button primary large").attr("href", AppRoute.Repo.href({ params: { "*": session.issue.projectPath } }))
+          .children("Next ticket")
+      ),
     h.div.class("section-head").children(
       h.h2.class("section-title").children("Refined ticket"),
       session.publishedAt !== null && h.span.class("pill pill-ok").children(`Published ${relativeTime(session.publishedAt)}`)
@@ -577,7 +587,7 @@ const DraftSection = SessionPageDef.fragment((h, model: Model, session: Session,
             )
         ),
         h.p.class("muted small").children(
-          "Publishing replaces the issue's title and description and adds the full transcript as a comment."
+          "Publishing replaces the issue's title and description, adds the full transcript as a comment and moves it to ready-for-development."
         )
       )
   )

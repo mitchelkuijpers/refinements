@@ -64,14 +64,17 @@ export class NotFound extends Error {
   }
 }
 
-export const list = async (): Promise<ReadonlyArray<SessionSummary>> => {
+// Every session, most recently updated first.
+export const all = async (): Promise<ReadonlyArray<Session>> => {
   await mkdir(dir, { recursive: true })
   const names = (await readdir(dir)).filter((name) => name.endsWith(".json"))
   const sessions = (await Promise.all(names.map((name) => load(name.slice(0, -5)))))
     .filter((s): s is Session => s !== undefined)
-  return sessions
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-    .map((s) => ({
+  return sessions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+}
+
+export const list = async (): Promise<ReadonlyArray<SessionSummary>> =>
+  (await all()).map((s) => ({
       id: s.id,
       updatedAt: s.updatedAt,
       title: s.issue.title,
@@ -81,4 +84,3 @@ export const list = async (): Promise<ReadonlyArray<SessionSummary>> => {
       readiness: s.agent.readiness,
       publishedAt: s.publishedAt
     }))
-}

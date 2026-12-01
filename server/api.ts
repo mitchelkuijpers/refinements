@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import path from "node:path"
-import type { Language, Question, Segment, Session } from "../src/domain/Session.ts"
+import { type Language, type Question, reference, type Segment, type Session } from "../src/domain/Session.ts"
 import * as Agent from "./agent.ts"
 import * as GitLab from "./gitlab.ts"
 import * as Hex from "./hex.ts"
@@ -71,8 +71,55 @@ const config = async () => {
   }
 }
 
+const isToday = (iso: string | null) => iso !== null && new Date(iso).toDateString() === new Date().toDateString()
+
+// The project of the most recent session is the one the team was on.
+const projects = async (search: string) => {
+  const [found, sessions] = await Promise.all([GitLab.listProjects(search), Store.all()])
+  const last = sessions[0]?.issue.projectPath
+  return found.map((project) => ({ ...project, lastUsed: project.path === last }))
+}
+
+const backlog = async (project: string) => {
+  if (project === "") throw new HttpError(400, "Which project?")
+  const [candidates, sessions] = await Promise.all([GitLab.listCandidates(project), Store.all()])
+  const here = sessions.filter((s) => s.issue.projectPath === project)
+  return {
+    project,
+    label: GitLab.labels().toRefine,
+    candidates: candidates.map((c) => ({
+      ...c,
+      sessionId: here.find((s) => s.issue.iid === c.iid && s.publishedAt === null)?.id ?? null
+    })),
+    refinedToday: here
+      .filter((s) => isToday(s.publishedAt))
+      .map((s) => ({ iid: s.issue.iid, title: s.issue.title, sessionId: s.id }))
+  }
+}
+
+const triage = async (body: { project?: string; language?: Language }) => {
+  const project = body.project ?? ""
+  const candidates = await GitLab.listCandidates(project)
+  if (candidates.length === 0) return { suggestion: "", issues: [] }
+  const inputs = await Promise.all(candidates.map(async (c) => ({
+    issue: await GitLab.fetchIssue(`${project}#${c.iid}`),
+    blockedBy: c.blockedBy.map((b) => b.reference)
+  })))
+  const result = await Agent.triage(inputs, body.language === "en" ? "en" : "nl")
+  // Keep only issues that exist, each once.
+  const known = new Set(candidates.map((c) => c.iid))
+  const seen = new Set<number>()
+  return {
+    suggestion: result.suggestion,
+    issues: result.issues.filter((i) => known.has(i.iid) && !seen.has(i.iid) && seen.add(i.iid))
+  }
+}
+
 const createSession = async (body: { issue?: string; repoPath?: string; language?: Language }) => {
   const issue = await GitLab.fetchIssue(body.issue ?? "")
+  // Picking an issue that already has an open session continues it.
+  const open = (await Store.all()).find((s) => reference(s.issue) === reference(issue) && s.publishedAt === null)
+  if (open) return open
   const requested = (body.repoPath ?? "").trim()
   const repoPath = requested !== "" ? path.resolve(requested.replace(/^~(?=$|\/)/, process.env.HOME ?? "~")) : await GitLab.checkoutProject(issue.projectPath)
   const session: Agent.StoredSession = {
@@ -196,6 +243,12 @@ type Handler = (req: IncomingMessage, params: Array<string>, url: URL) => Promis
 const routes: Array<[string, RegExp, Handler]> = [
   ["GET", /^\/api\/config$/, () => config()],
   ["GET", /^\/api\/sessions$/, () => Store.list()],
+  ["GET", /^\/api\/projects$/, (_req, _params, url) => projects(url.searchParams.get("search") ?? "")],
+  ["GET", /^\/api\/backlog$/, (_req, _params, url) => backlog(url.searchParams.get("project") ?? "")],
+  ["POST", /^\/api\/triage$/, async (req) => triage(await readJson(req))],
+  ["GET", /^\/api\/projects$/, (_req, _params, url) => projects(url.searchParams.get("search") ?? "")],
+  ["GET", /^\/api\/backlog$/, (_req, _params, url) => backlog(url.searchParams.get("project") ?? "")],
+  ["POST", /^\/api\/triage$/, async (req) => triage(await readJson(req))],
   ["POST", /^\/api\/sessions$/, async (req) => view(await createSession(await readJson(req)) as Agent.StoredSession)],
   ["GET", /^\/api\/sessions\/([\w-]+)$/, async (_req, [id]) => view(await mustLoad(id!))],
   [

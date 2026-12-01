@@ -1,34 +1,39 @@
-import { ApiError, Language, Session, SessionsTag, type SessionSummary } from "#domain/Session"
+import type { Project } from "#domain/Project"
+import { ApiError, Session, SessionsTag, type SessionSummary } from "#domain/Session"
 import { GetConfig } from "#queries/GetConfig"
+import { ListProjects } from "#queries/ListProjects"
 import { ListSessions } from "#queries/ListSessions"
 import { Api } from "#services/Api"
 import { Command, Component, Head, Router, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Layer, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { LanguageToggle, Readiness, relativeTime } from "../components/Bits.ts"
+import { failureMessage } from "../components/Bits.ts"
 import { AppRoute } from "../routes.ts"
+
+// Step one: which repository are we refining in? The team picks it once;
+// the backlog page and every session after it stay on it.
 
 const AppNavigation = Router.navigable(AppRoute)
 
 export const HomePageMessage = UiSchema.TaggedEnum({
+  UpdatedSearch: { value: Schema.String },
   UpdatedIssue: { value: Schema.String },
-  UpdatedRepoPath: { value: Schema.String },
-  ToggledLanguage: { language: Language },
-  SubmittedStartForm: {},
+  SubmittedIssue: {},
   SucceededCreateSession: { session: Session },
   FailedCreateSession: { message: Schema.String }
 })
 
+// The shortcut: paste an issue link and go straight to its session.
 export class CreateSession extends Command.Service<CreateSession>()("home/CreateSession", {
-  args: { issue: Schema.String, repoPath: Schema.String, language: Language },
+  args: { issue: Schema.String, repoPath: Schema.String },
   success: HomePageMessage,
   invalidates: () => [SessionsTag]
 }) {
   static readonly layer = this.toLayer(Effect.gen(function*() {
     const api = yield* Api
     return (input) =>
-      api.createSession(input).pipe(
+      api.createSession({ ...input, language: "nl" }).pipe(
         Effect.match({
           onSuccess: (session) => HomePageMessage.SucceededCreateSession({ session }),
           onFailure: (error: ApiError) => HomePageMessage.FailedCreateSession({ message: error.message })
@@ -37,120 +42,118 @@ export class CreateSession extends Command.Service<CreateSession>()("home/Create
   }))
 }
 
-const SessionCard = <M>(h: Html.H<M>, session: SessionSummary) =>
-  h.li.key(session.id).children(
-    h.a.class("session-card").attr("href", AppRoute.Session.href({ params: { id: session.id } })).children(
-      h.div.class("session-card-main").children(
-        h.span.class("ref").children(session.reference),
-        h.strong.class("session-card-title").children(session.title),
-        h.span.class("muted small").children(
-          `${session.answered}/${session.questions} answered · ${relativeTime(session.updatedAt)}`,
-          session.publishedAt !== null && h.span.class("pill pill-ok").children("Published")
-        )
+const ProjectRow = <M>(h: Html.H<M>, project: Project) =>
+  h.li.key(project.path).children(
+    h.a.class("pick-row").attr("href", AppRoute.Repo.href({ params: { "*": project.path } })).children(
+      h.span.class("pick-main").children(
+        h.strong.class("pick-title").children(project.name, project.lastUsed && h.span.class("pick-badge").children("last time")),
+        h.span.class("pick-sub").children(project.group)
       ),
-      Readiness(h, session.readiness, "small")
+      h.span.class("pick-count", project.toRefine === 0 && "none").children(
+        project.toRefine === 0 ? "none" : `${project.toRefine} to refine`
+      )
+    )
+  )
+
+// Sessions not published yet, so nothing started is lost.
+const Unfinished = <M>(h: Html.H<M>, sessions: ReadonlyArray<SessionSummary>) =>
+  h.section.class("pick-continue").children(
+    h.span.class("pick-divider").children("Continue"),
+    h.ul.class("pick-list").children(
+      sessions.map((s) =>
+        h.li.key(s.id).children(
+          h.a.class("pick-row").attr("href", AppRoute.Session.href({ params: { id: s.id } })).children(
+            h.span.class("pick-main").children(
+              h.strong.class("pick-title").children(s.title),
+              h.span.class("pick-sub").children(s.reference)
+            ),
+            h.span.class("pick-count").children(`${s.answered}/${s.questions}`)
+          )
+        )
+      )
     )
   )
 
 export const HomePageNoDeps = Html.component({
   name: "HomePage",
   model: Schema.Struct({
+    search: Schema.String,
     issue: Schema.String,
-    repoPath: Schema.NullOr(Schema.String),
-    language: Language,
     error: Schema.NullOr(Schema.String)
   }),
   message: HomePageMessage,
   queries: {
     config: { query: GetConfig, args: () => ({}) },
+    projects: { query: ListProjects, debounce: "250 millis", args: ({ model }) => ({ search: model.search }) },
     sessions: { query: ListSessions, args: () => ({}) }
   }
 }).make({
-  init: () => ({ issue: "", repoPath: null, language: "nl" as const, error: null }),
+  init: () => ({ search: "", issue: "", error: null }),
   update: ($, message) =>
     HomePageMessage.match(message, {
+      UpdatedSearch: ({ value }) => $.evolve({ search: value }),
       UpdatedIssue: ({ value }) => $.evolve({ issue: value, error: null }),
-      UpdatedRepoPath: ({ value }) => $.evolve({ repoPath: value }),
-      ToggledLanguage: ({ language }) => $.evolve({ language }),
-      SubmittedStartForm: () => {
-        if ($.model.issue.trim() === "") return $.evolve({ error: "Paste a GitLab issue URL first." })
-        const fallback = AsyncResult.isSuccess($.queries.config) ? $.queries.config.value.defaultRepoPath : ""
-        return $.evolve({ error: null }).run(
-          CreateSession.make({ issue: $.model.issue, repoPath: $.model.repoPath ?? fallback, language: $.model.language })
-        )
+      SubmittedIssue: () => {
+        if ($.model.issue.trim() === "") return $.model
+        const repoPath = AsyncResult.isSuccess($.queries.config) ? $.queries.config.value.defaultRepoPath : ""
+        return $.evolve({ error: null }).run(CreateSession.make({ issue: $.model.issue, repoPath }))
       },
       SucceededCreateSession: ({ session }) =>
         $.run(AppNavigation.Session.push({ params: { id: session.id } }).pipe(Command.asNoop)),
       FailedCreateSession: ({ message }) => $.evolve({ error: message })
     }),
-  head: () => [Head.title("New refinement")],
+  head: () => [Head.title("Pick a repository")],
   view: (h, model) => {
     const config = AsyncResult.isSuccess(h.queries.config) ? h.queries.config.value : null
+    const projects = h.queries.projects
+    const unfinished = AsyncResult.isSuccess(h.queries.sessions)
+      ? h.queries.sessions.value.filter((s) => s.publishedAt === null).slice(0, 3)
+      : []
     const creating = h.isRunning(CreateSession)
-    return h.div.class("home").children(
-      h.section.class("hero").children(
-        h.p.class("eyebrow").children("Backlog refinement"),
-        h.h1.class("display").children("Talk it through.", h.br, h.em("Get grilled."), h.br, "Ship a better ticket."),
-        h.p.class("lede").children(
-          "Open a GitLab issue, talk about it out loud, and let Claude question you with the actual source code in hand. ",
-          "Your answers become the refined ticket."
-        )
-      ),
-      h.form.class("card start-form").attr("aria-label", "Start a refinement")
-        .on("submit", HomePageMessage.SubmittedStartForm()).children(
-          h.label.class("field").children(
-            h.span.class("label").children("GitLab issue"),
-            h.input.attrs({
-              type: "text",
-              name: "issue",
-              placeholder: "https://gitlab.com/group/project/-/issues/123",
-              autocomplete: "off",
-              spellcheck: "false"
-            }).value(model.issue).on("input", ({ value }) => HomePageMessage.UpdatedIssue({ value }))
-          ),
-          h.label.class("field").children(
-            h.span.class("label").children("Source code ", h.span.class("muted").children("(optional)")),
-            h.input.attrs({
-              type: "text",
-              name: "repo",
-              placeholder: "Local checkout, e.g. ~/code/project. Empty: clone the issue's project.",
-              autocomplete: "off",
-              spellcheck: "false"
-            }).value(model.repoPath ?? config?.defaultRepoPath ?? "")
-              .on("input", ({ value }) => HomePageMessage.UpdatedRepoPath({ value }))
-          ),
-          h.div.class("form-row").children(
-            h.div.class("field inline").children(
-              h.span.class("label").children("Ticket language"),
-              LanguageToggle(h, model.language, (language) => HomePageMessage.ToggledLanguage({ language }))
-            ),
-            h.button.class("button primary large").attr("type", "submit").disabled(creating).children(
-              creating ? h.span.class("spinner") : null,
-              creating ? "Fetching issue…" : "Start refinement"
-            )
-          ),
-          model.error !== null && h.p.class("error").attr("role", "alert").children(model.error),
-          h.div.class("status-row").children(
-            StatusChip(h, "Hex", config?.hexAvailable ?? null, config?.hexDetail ?? ""),
-            StatusChip(h, "GitLab", config?.gitlabConfigured ?? null, config?.gitlabConfigured ? "Token set" : "Set GITLAB_TOKEN in .env")
+    return h.div.class("pick").children(
+      h.p.class("pick-step").children("Which repository?"),
+      h.h1.class("pick-heading").children("What are we refining today?"),
+      config !== null && !config.gitlabConfigured &&
+        h.p.class("banner error").children("Set GITLAB_TOKEN in .env to see your projects."),
+      h.input.class("pick-search").attrs({
+        type: "search",
+        placeholder: "Search projects…",
+        autocomplete: "off",
+        spellcheck: "false",
+        "aria-label": "Search projects"
+      }).value(model.search).on("input", ({ value }) => HomePageMessage.UpdatedSearch({ value })),
+      AsyncResult.match(projects, {
+        onInitial: () => h.p.class("pick-empty").children(h.span.class("spinner"), "Loading projects…"),
+        onFailure: ({ cause }) => h.p.class("pick-empty error").children(failureMessage(cause)),
+        onSuccess: ({ value }) =>
+          value.length === 0
+            ? h.p.class("pick-empty").children("No projects found.")
+            : h.ul.class("pick-list").children(value.map((p) => ProjectRow(h, p)))
+      }),
+      unfinished.length > 0 && Unfinished(h, unfinished),
+      h.form.class("pick-paste").on("submit", HomePageMessage.SubmittedIssue()).children(
+        h.input.attrs({
+          type: "text",
+          placeholder: "or paste an issue link",
+          autocomplete: "off",
+          spellcheck: "false",
+          "aria-label": "GitLab issue link"
+        }).value(model.issue).on("input", ({ value }) => HomePageMessage.UpdatedIssue({ value })),
+        model.issue.trim() !== "" &&
+          h.button.class("button primary").attr("type", "submit").disabled(creating).children(
+            creating ? h.span.class("spinner") : null,
+            creating ? "Opening…" : "Open"
           )
-        ),
-      AsyncResult.isSuccess(h.queries.sessions) && h.queries.sessions.value.length > 0 &&
-        h.section.class("recent").children(
-          h.h2.class("section-title").children("Recent sessions"),
-          h.ul.class("session-list").children(h.queries.sessions.value.map((s) => SessionCard(h, s)))
-        )
+      ),
+      model.error !== null && h.p.class("error").attr("role", "alert").children(model.error),
+      config !== null && !config.hexAvailable &&
+        h.p.class("pick-warning").attr("title", config.hexDetail).children("Hex isn't running: start it to record answers.")
     )
   }
 })
 
-const StatusChip = <M>(h: Html.H<M>, name: string, ok: boolean | null, detail: string) =>
-  h.span.class("status-chip", ok === true && "ok", ok === false && "bad").attr("title", detail).children(
-    h.span.class("dot"),
-    name,
-    h.span.class("muted").children(ok === null ? "checking…" : ok ? "ready" : "not found")
-  )
-
 export const HomePage = HomePageNoDeps.pipe(
-  Component.provide(Layer.mergeAll(CreateSession.layer, GetConfig.layer, ListSessions.layer).pipe(Layer.provide(Api.layer)))
+  Component.provide(
+    Layer.mergeAll(CreateSession.layer, GetConfig.layer, ListProjects.layer, ListSessions.layer).pipe(Layer.provide(Api.layer))
+  )
 )

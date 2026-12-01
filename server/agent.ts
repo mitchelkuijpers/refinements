@@ -1,6 +1,7 @@
 import { query, type Options } from "@anthropic-ai/claude-agent-sdk"
 import path from "node:path"
-import type { CodeRef, Draft, Language, Session } from "../src/domain/Session.ts"
+import { demo } from "./demo.ts"
+import type { CodeRef, Draft, Issue, Language, Session } from "../src/domain/Session.ts"
 
 // The grilling agent is Claude Code running read-only in the project's
 // checkout. Every round resumes the same agent session, so what it learned
@@ -208,8 +209,11 @@ const describeTool = (name: string, input: Record<string, unknown>, cwd: string)
       return `Reading ${rel(input.file_path)}`
     case "Grep":
       return `Searching for “${String(input.pattern ?? "")}”${input.path ? ` in ${rel(input.path)}` : ""}`
-    case "Glob":
-      return `Looking for ${String(input.pattern ?? "files")}`
+    case "Glob": {
+      // A bare wildcard says nothing; name what it looks for, or just "files".
+      const pattern = String(input.pattern ?? "")
+      return /^[*/.]*$/.test(pattern) ? "Looking through the files" : `Looking for ${pattern}`
+    }
     default:
       return `Using ${name}`
   }
@@ -272,11 +276,11 @@ const withResume = async <A>(
   return { output: result.output as A, agentSessionId: result.agentSessionId }
 }
 
-export const grill = (session: StoredSession, onActivity: (line: string) => void) =>
-  withResume<GrillResult>(session, firstPrompt(session), nextPrompt(session), GRILL_SCHEMA, onActivity)
+export const grill = async (session: StoredSession, onActivity: (line: string) => void) =>
+  demo() ? (await import("./agent-fake.ts")).grill(session, onActivity) : withResume<GrillResult>(session, firstPrompt(session), nextPrompt(session), GRILL_SCHEMA, onActivity)
 
-export const draft = (session: StoredSession, onActivity: (line: string) => void) =>
-  withResume<Draft>(session, draftPrompt(session), draftPrompt(session), DRAFT_SCHEMA, onActivity)
+export const draft = async (session: StoredSession, onActivity: (line: string) => void) =>
+  demo() ? (await import("./agent-fake.ts")).draft(session, onActivity) : withResume<Draft>(session, draftPrompt(session), draftPrompt(session), DRAFT_SCHEMA, onActivity)
 
 // The comment posted next to the refined description: every question with
 // its answers, then the free discussion, so nothing said in the room is lost.
@@ -307,4 +311,78 @@ export const transcriptNote = (session: Session) => {
     "",
     `<sub>${nl ? "Opgesteld met" : "Drafted with"} Refinements · Claude</sub>`
   ].join("\n")
+}
+
+// "Help me pick": one quick pass over the waiting issues, without the code,
+// for an order to take them in and a word on the ones that aren't ready.
+export interface TriageInput {
+  readonly issue: Issue
+  readonly blockedBy: ReadonlyArray<string>
+}
+
+const TRIAGE_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["suggestion", "issues"],
+  properties: {
+    suggestion: {
+      type: "string",
+      description: "One sentence of at most 15 words: which issue to start with and why."
+    },
+    issues: {
+      type: "array",
+      description: "Every issue exactly once, in the order to refine them: ready ones first, blocked ones last.",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["iid", "status", "note"],
+        properties: {
+          iid: { type: "number" },
+          status: {
+            type: "string",
+            enum: ["ready", "unclear", "blocked", "too-big"],
+            description: "ready: can be refined now. unclear: waits on something outside the team, or it's unclear what is asked. blocked: has an open blocker. too-big: should be split before refining."
+          },
+          note: { type: "string", description: "At most 6 words on why, empty for ready." }
+        }
+      }
+    }
+  }
+} as const
+
+export const triage = async (inputs: ReadonlyArray<TriageInput>, language: Language) => {
+  if (demo()) return (await import("./agent-fake.ts")).triage(inputs, language)
+  const issues = inputs.map(({ blockedBy, issue }) => [
+    `## #${issue.iid} ${issue.title}`,
+    blockedBy.length > 0 ? `Blocked by (open): ${blockedBy.join(", ")}` : "No open blockers.",
+    issue.description.trim() || "(no description)",
+    ...issue.comments.map((c) => `> ${c.author}: ${c.body}`)
+  ].join("\n")).join("\n\n")
+  const prompt = `The team is about to refine tickets. These issues wait for refinement:
+
+${issues}
+
+Put them in the order to refine them and say for each one whether it's ready. Write the suggestion and notes in ${languageName(language)}.`
+  for await (const message of query({
+    prompt,
+    options: {
+      model: model(),
+      tools: [],
+      permissionMode: "dontAsk",
+      settingSources: [],
+      outputFormat: { type: "json_schema", schema: TRIAGE_SCHEMA },
+      maxTurns: 3
+    }
+  })) {
+    if (message.type === "result") {
+      if (message.subtype !== "success" || message.structured_output === undefined) {
+        throw new Error(`Claude couldn't sort the issues: ${message.subtype}`)
+      }
+      return message.structured_output as {
+        suggestion: string
+        issues: Array<{ iid: number; status: "ready" | "unclear" | "blocked" | "too-big"; note: string }>
+      }
+    }
+  }
+  throw new Error("Claude ended without an answer.")
 }

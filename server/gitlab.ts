@@ -3,13 +3,14 @@ import { mkdir, stat } from "node:fs/promises"
 import path from "node:path"
 import { promisify } from "node:util"
 import type { Issue } from "../src/domain/Session.ts"
+import { demo } from "./demo.ts"
 
 const run = promisify(execFile)
 
 const base = () => (process.env.GITLAB_URL ?? "https://gitlab.com").replace(/\/$/, "")
 const token = () => process.env.GITLAB_TOKEN ?? ""
 
-export const configured = () => token() !== ""
+export const configured = () => token() !== "" || demo()
 
 export class GitLabError extends Error {}
 
@@ -29,7 +30,16 @@ export const parseIssueRef = (input: string): { projectPath: string; iid: number
   throw new GitLabError("That doesn't look like a GitLab issue. Paste its URL, or write group/project#123.")
 }
 
+// The label that puts an issue on the refinement list, and the one it gets
+// once it's refined.
+export const labels = () => ({
+  toRefine: process.env.REFINEMENT_LABEL ?? "ready-for-refinement",
+  refined: process.env.REFINED_LABEL ?? "ready-for-development"
+})
+
+
 const api = async <A>(pathname: string, init: RequestInit = {}): Promise<A> => {
+  if (demo()) return (await import("./gitlab-fake.ts")).answer(pathname, init) as A
   if (!configured()) throw new GitLabError("GITLAB_TOKEN is not set. Add it to .env and restart.")
   const response = await fetch(`${base()}/api/v4${pathname}`, {
     ...init,
@@ -78,15 +88,82 @@ export const fetchIssue = async (input: string): Promise<Issue> => {
   }
 }
 
+// Publishing writes the refined ticket and moves it from the refinement
+// label to the refined one.
 export const updateIssue = (projectPath: string, iid: number, fields: { title: string; description: string }) =>
-  api<GitLabIssue>(issuePath(projectPath, iid), { method: "PUT", body: JSON.stringify(fields) })
+  api<GitLabIssue>(issuePath(projectPath, iid), {
+    method: "PUT",
+    body: JSON.stringify({ ...fields, add_labels: labels().refined, remove_labels: labels().toRefine })
+  })
 
 export const addNote = (projectPath: string, iid: number, body: string) =>
   api<unknown>(`${issuePath(projectPath, iid)}/notes`, { method: "POST", body: JSON.stringify({ body }) })
 
+interface GitLabProject {
+  readonly id: number
+  readonly name: string
+  readonly path_with_namespace: string
+  readonly namespace: { readonly full_path: string }
+}
+
+interface GitLabListedIssue {
+  readonly iid: number
+  readonly title: string
+  readonly web_url: string
+  readonly project_id: number
+}
+
+interface GitLabLink {
+  readonly iid: number
+  readonly title: string
+  readonly state: string
+  readonly web_url: string
+  readonly references: { readonly full: string }
+  readonly link_type: "relates_to" | "blocks" | "is_blocked_by"
+}
+
+// Projects you're a member of, most recently active first, with how many
+// open issues carry the refinement label (one call for all of them).
+export const listProjects = async (search: string) => {
+  const query = new URLSearchParams({ membership: "true", simple: "true", order_by: "last_activity_at", per_page: "30" })
+  if (search.trim() !== "") query.set("search", search.trim())
+  const [projects, issues] = await Promise.all([
+    api<ReadonlyArray<GitLabProject>>(`/projects?${query}`),
+    api<ReadonlyArray<GitLabListedIssue>>(
+      `/issues?${new URLSearchParams({ scope: "all", state: "opened", labels: labels().toRefine, per_page: "100" })}`
+    )
+  ])
+  return projects.map((project) => ({
+    path: project.path_with_namespace,
+    name: project.name,
+    group: project.namespace.full_path,
+    toRefine: issues.filter((issue) => issue.project_id === project.id).length
+  }))
+}
+
+// The issues waiting for refinement, oldest first, each with its open
+// blockers. "Is blocked by" links are a GitLab Premium feature.
+export const listCandidates = async (projectPath: string) => {
+  const query = new URLSearchParams({ state: "opened", labels: labels().toRefine, order_by: "created_at", sort: "asc", per_page: "50" })
+  const issues = await api<ReadonlyArray<GitLabListedIssue>>(`/projects/${encodeURIComponent(projectPath)}/issues?${query}`)
+  return Promise.all(issues.map(async (issue) => {
+    const links = await api<ReadonlyArray<GitLabLink>>(`${issuePath(projectPath, issue.iid)}/links`)
+    return {
+      iid: issue.iid,
+      title: issue.title,
+      webUrl: issue.web_url,
+      blockedBy: links
+        .filter((link) => link.link_type === "is_blocked_by" && link.state === "opened")
+        .map((link) => ({ reference: link.references.full, title: link.title, webUrl: link.web_url }))
+    }
+  }))
+}
+
 // With no local checkout given, the agent reads the issue's own project:
 // cloned once into .repos/, then fast-forwarded before each session.
 export const checkoutProject = async (projectPath: string): Promise<string> => {
+  // The fake projects have no code: let Claude read this app instead.
+  if (demo()) return process.cwd()
   const target = path.resolve(process.env.REPOS_DIR ?? ".repos", projectPath)
   const exists = await stat(path.join(target, ".git")).then(() => true, () => false)
   if (exists) {

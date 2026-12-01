@@ -1,3 +1,4 @@
+import { Backlog, Project, Triage } from "#domain/Project"
 import { ApiError, Config, type Language, Session, SessionSummary } from "#domain/Session"
 import { Context, Effect, Layer, Schema } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
@@ -7,6 +8,9 @@ import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 export class Api extends Context.Service<Api, {
   readonly config: Effect.Effect<Config, ApiError>
   readonly sessions: Effect.Effect<ReadonlyArray<SessionSummary>, ApiError>
+  projects(search: string): Effect.Effect<ReadonlyArray<Project>, ApiError>
+  backlog(project: string): Effect.Effect<Backlog, ApiError>
+  triage(project: string, language: Language): Effect.Effect<Triage, ApiError>
   session(id: string): Effect.Effect<Session, ApiError>
   createSession(input: { issue: string; repoPath: string; language: Language }): Effect.Effect<Session, ApiError>
   uploadRecording(id: string, audio: Blob, durationMs: number, questionId: string | null): Effect.Effect<Session, ApiError>
@@ -55,6 +59,10 @@ export class Api extends Context.Service<Api, {
       return Api.of({
         config: call(HttpClientRequest.get("/config"), Config),
         sessions: call(HttpClientRequest.get("/sessions"), Schema.Array(SessionSummary)),
+        projects: (search) =>
+          call(HttpClientRequest.get("/projects", { urlParams: { search } }), Schema.Array(Project)),
+        backlog: (project) => call(HttpClientRequest.get("/backlog", { urlParams: { project } }), Backlog),
+        triage: (project, language) => call(json("POST", "/triage", { project, language }), Triage),
         session: (id) => call(HttpClientRequest.get(`/sessions/${id}`), Session),
         createSession: (input) => call(json("POST", "/sessions", input), Session),
         uploadRecording: (id, audio, durationMs, questionId) =>

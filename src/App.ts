@@ -2,6 +2,7 @@ import { Command, Head, Router, UiSchema } from "@effect/ui"
 import { Html, HtmlHead } from "@effect/ui/html"
 import { Schema } from "effect"
 import { HomePage } from "./pages/HomePage.ts"
+import { RepoPage } from "./pages/RepoPage.ts"
 import { SessionPage } from "./pages/sessions/SessionPage.ts"
 import { AppRoute } from "./routes.ts"
 
@@ -47,6 +48,7 @@ export const App = Html.component({
       ),
       AppRoute.match(route, {
         Home: (route) => HomePage(h, { key: AppRoute.printPath(route) }),
+        Repo: (route) => RepoPage(h, { key: AppRoute.printPath(route), props: { project: route.params["*"] } }),
         Session: (route) => SessionPage(h, { key: AppRoute.printPath(route), props: { id: route.params.id } }),
         NotFound: () =>
           h.div.class("empty").children(

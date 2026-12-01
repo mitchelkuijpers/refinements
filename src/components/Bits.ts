@@ -1,3 +1,4 @@
+import { Cause } from "effect"
 import type { Language } from "#domain/Session"
 import type { Html } from "@effect/ui/html"
 
@@ -83,3 +84,9 @@ export const SparkIcon = <M>(h: Html.H<M>) =>
       fill: "currentColor"
     })
   )
+
+// The message of a failed query, for showing next to it.
+export const failureMessage = (cause: Cause.Cause<unknown>) => {
+  const error = Cause.squash(cause)
+  return error instanceof Error ? error.message : String(error)
+}

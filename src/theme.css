@@ -167,7 +167,14 @@ body {
 }
 
 .back {
-  display: none;
+  display: inline-block;
+  font: 500 13px var(--mono);
+  color: var(--muted);
+  margin-bottom: 10px;
+}
+
+.back:hover {
+  color: var(--green);
 }
 
 /* While a question is open, everything but that question leaves. */
@@ -333,8 +340,8 @@ body {
   background: conic-gradient(from 0deg, var(--green), transparent 70%);
 }
 
-/* Long activity lines stay inside the card. */
-.agent-working > div {
+/* Long activity lines stay inside the card (the text, not the orb). */
+.agent-working > div:not(.agent-orb) {
   min-width: 0;
   flex: 1;
 }
@@ -425,5 +432,396 @@ body {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas: "step" "body" "side";
     row-gap: 28px;
+  }
+}
+
+/* ------------------------------------------------------------ picking
+   Step one, the repository, and step two, the ticket: one centred column,
+   one heading, a list to pick from. */
+
+.pick {
+  width: min(760px, 100%);
+  margin: 0 auto;
+  padding: 56px 0 80px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.backlog-body {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.pick-step {
+  font: 500 13px var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ok);
+  margin: 0 0 14px;
+}
+
+.pick-heading {
+  font-size: clamp(30px, 4vw, 48px);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  text-align: center;
+  margin: 0 0 32px;
+}
+
+.pick-search,
+.pick-paste input {
+  width: 100%;
+  font: 500 16px var(--sans);
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 14px 22px;
+  outline: none;
+}
+
+.pick-search:focus,
+.pick-paste input:focus {
+  border-color: var(--line-strong);
+}
+
+.pick-search {
+  margin-bottom: 16px;
+}
+
+.pick-list,
+.issue-list {
+  width: 100%;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pick-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 22px;
+  border-radius: 16px;
+  border: 1px solid transparent;
+  color: inherit;
+  text-decoration: none;
+}
+
+.pick-row:hover,
+.pick-row:focus-visible {
+  background: var(--surface-2);
+  border-color: var(--line);
+}
+
+.pick-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.pick-title {
+  font-size: 16px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pick-badge {
+  font: 500 11px var(--mono);
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 2px 8px;
+  margin-left: 10px;
+  vertical-align: 2px;
+}
+
+.pick-sub {
+  font: 400 12px var(--mono);
+  color: var(--muted);
+}
+
+.pick-count {
+  font: 500 13px var(--mono);
+  color: var(--ok);
+  white-space: nowrap;
+}
+
+.pick-count.none {
+  color: var(--muted);
+  opacity: 0.7;
+}
+
+.pick-empty {
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0;
+  text-align: center;
+}
+
+.pick-divider {
+  display: block;
+  font: 500 11px var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 26px 22px 6px;
+}
+
+.pick-continue,
+.refined-today {
+  width: 100%;
+}
+
+.pick-paste {
+  width: 100%;
+  display: flex;
+  gap: 10px;
+  margin-top: 36px;
+}
+
+.pick-paste input {
+  font-size: 14px;
+  padding: 11px 20px;
+  background: transparent;
+}
+
+.pick-warning {
+  margin-top: 18px;
+  font-size: 13px;
+  color: var(--mid);
+}
+
+/* The repository the session stays on, with the way back to pick another. */
+.repo-bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: -24px 0 40px;
+}
+
+.repo-path {
+  font: 500 13px var(--mono);
+  color: var(--muted);
+}
+
+.repo-change {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ok);
+}
+
+.repo-bar-spacer {
+  flex: 1;
+}
+
+.claude-line {
+  width: 100%;
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  color: var(--muted);
+  font-size: 14px;
+  margin: -8px 0 14px;
+  padding: 0 22px;
+}
+
+.claude-line b {
+  font: 500 12px var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ok);
+}
+
+.issue-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 14px 48px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 13px 22px;
+  border-radius: 16px;
+  border: 1px solid transparent;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.issue-row:hover,
+.issue-row:focus-visible {
+  background: var(--surface-2);
+  border-color: var(--line);
+}
+
+.issue-row.suggested {
+  background: var(--ok-soft);
+  border-color: color-mix(in oklab, var(--green) 50%, transparent);
+}
+
+.issue-row.blocked,
+.issue-row.done {
+  opacity: 0.6;
+}
+
+.issue-row:disabled {
+  cursor: progress;
+}
+
+.status-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 0 4px var(--ok-soft);
+}
+
+.status-dot.unclear,
+.status-dot.too-big {
+  background: var(--mid);
+  box-shadow: 0 0 0 4px var(--mid-soft);
+}
+
+.status-dot.blocked {
+  background: #ff7a7a;
+  box-shadow: 0 0 0 4px rgba(255, 122, 122, 0.14);
+}
+
+.status-dot.done {
+  background: transparent;
+  border: 2px solid var(--green);
+  box-shadow: none;
+}
+
+.issue-iid {
+  font: 500 13px var(--mono);
+  color: var(--muted);
+}
+
+.issue-title {
+  font-size: 16px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.issue-note {
+  font-size: 13px;
+  color: var(--ok);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.issue-note.unclear,
+.issue-note.too-big {
+  color: var(--mid);
+  font-weight: 500;
+}
+
+.issue-note.blocked {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.issue-note.blocked b {
+  color: #ff7a7a;
+}
+
+.issue-row.done .issue-note {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.backlog-actions {
+  display: flex;
+  gap: 12px;
+  margin-top: 30px;
+}
+
+@media (max-width: 640px) {
+  .issue-row {
+    grid-template-columns: 14px 40px minmax(0, 1fr);
+  }
+
+  .issue-note {
+    display: none;
+  }
+
+  .repo-bar {
+    flex-wrap: wrap;
+  }
+}
+
+/* After publishing: done, and on to the next ticket. The refined ticket
+   stays below; the rest of the session steps aside. */
+.session-grid:has(.published) {
+  grid-template-columns: minmax(0, 860px);
+  justify-content: center;
+}
+
+.session-grid:has(.published) .context-column,
+.session-grid:has(.published) .stage,
+.session-grid:has(.published) .grill {
+  display: none;
+}
+
+.published {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 40px 0 48px;
+}
+
+.published-check {
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--ok-soft);
+  color: var(--green);
+  font-size: 38px;
+  font-weight: 800;
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--green) 40%, transparent);
+  margin-bottom: 24px;
+}
+
+.published-title {
+  font-size: clamp(30px, 3.4vw, 44px);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  margin: 0 0 8px;
+}
+
+.published-sub {
+  color: var(--muted);
+  margin: 0 0 28px;
+}
+
+@media (prefers-color-scheme: light) {
+  .status-dot.blocked {
+    background: #d14343;
+    box-shadow: 0 0 0 4px #fbe3e3;
+  }
+
+  .issue-note.blocked b {
+    color: #d14343;
   }
 }
