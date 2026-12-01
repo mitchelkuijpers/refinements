@@ -1,5 +1,6 @@
 import { Query } from "@effect/ui"
 import { Schema } from "effect"
+import { Capture, Transcriber } from "./Capture.ts"
 
 export const Language = Schema.Literals(["nl", "en"])
 export type Language = typeof Language.Type
@@ -25,7 +26,8 @@ export const Segment = Schema.Struct({
   kind: SegmentKind,
   questionId: Schema.NullOr(Schema.String),
   text: Schema.String,
-  durationMs: Schema.Finite
+  durationMs: Schema.Finite,
+  speakers: Schema.optionalKey(Schema.Array(Schema.String))
 })
 export type Segment = typeof Segment.Type
 
@@ -79,7 +81,8 @@ export const Session = Schema.Struct({
   questions: Schema.Array(Question),
   agent: Agent,
   draft: Schema.NullOr(Draft),
-  publishedAt: Schema.NullOr(Schema.String)
+  publishedAt: Schema.NullOr(Schema.String),
+  capture: Schema.optionalKey(Schema.NullOr(Capture))
 })
 export type Session = typeof Session.Type
 
@@ -97,8 +100,7 @@ export type SessionSummary = typeof SessionSummary.Type
 
 export const Config = Schema.Struct({
   gitlabConfigured: Schema.Boolean,
-  hexAvailable: Schema.Boolean,
-  hexDetail: Schema.String,
+  transcriber: Transcriber,
   defaultRepoPath: Schema.String
 })
 export type Config = typeof Config.Type

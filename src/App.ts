@@ -44,7 +44,7 @@ export const App = Html.component({
     h.div.class("app").children(
       h.header.class("topbar").children(
         h.a.class("brand").attr("href", AppRoute.Home.href()).children(Logo(h), h.span("Refinements")),
-        h.span.class("topbar-note").children("Hex · Parakeet v3 · Claude")
+        h.span.class("topbar-note").children("Local transcription · Claude")
       ),
       AppRoute.match(route, {
         Home: (route) => HomePage(h, { key: AppRoute.printPath(route) }),

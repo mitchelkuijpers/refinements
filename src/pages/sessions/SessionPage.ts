@@ -1,5 +1,7 @@
+import { type Capture, recordsByItself, transcriberName, turnsOf } from "#domain/Capture"
 import {
   ApiError,
+  type Config,
   Draft,
   isBusy,
   Language,
@@ -9,6 +11,7 @@ import {
   type Session,
   SessionsTag
 } from "#domain/Session"
+import { GetConfig } from "#queries/GetConfig"
 import { GetSession } from "#queries/GetSession"
 import { Api } from "#services/Api"
 import { Recorder, RecorderError } from "#services/Recorder"
@@ -41,6 +44,7 @@ export const ApiAction = UiSchema.TaggedEnum({
   Skip: { questionId: Schema.String },
   ChangeLanguage: { language: Language },
   Publish: {},
+  CancelCapture: {},
   AddNote: { text: Schema.String, questionId: Schema.NullOr(Schema.String) }
 })
 export type ApiAction = typeof ApiAction.Type
@@ -54,6 +58,12 @@ export const SessionPageMessage = UiSchema.TaggedEnum({
   ClickedCancelRecording: {},
   SucceededTranscribe: {},
   FailedTranscribe: { message: Schema.String },
+  SucceededStartCapture: {},
+  FailedStartCapture: { message: Schema.String },
+  TickedCapture: { now: Schema.Finite },
+  CheckedCapture: {},
+  FailedCapture: { message: Schema.String },
+  ClickedCancelCapture: {},
   ClickedType: { target: Schema.String },
   UpdatedNote: { text: Schema.String },
   SubmittedNote: {},
@@ -120,6 +130,40 @@ export class CancelRecording extends Command.Service<CancelRecording>()("session
   }))
 }
 
+export class StartCapture extends Command.Service<StartCapture>()("session/StartCapture", {
+  args: { id: Schema.String, questionId: Schema.NullOr(Schema.String) },
+  success: SessionPageMessage,
+  invalidates: () => [SessionsTag]
+}) {
+  static readonly layer = this.toLayer(Effect.gen(function*() {
+    const api = yield* Api
+    return ({ id, questionId }) =>
+      api.startCapture(id, questionId).pipe(
+        Effect.match({
+          onSuccess: () => SessionPageMessage.SucceededStartCapture(),
+          onFailure: (error: ApiError) => SessionPageMessage.FailedStartCapture({ message: error.message })
+        })
+      )
+  }))
+}
+
+export class ImportCapture extends Command.Service<ImportCapture>()("session/ImportCapture", {
+  args: { id: Schema.String },
+  success: SessionPageMessage,
+  invalidates: () => [SessionsTag]
+}) {
+  static readonly layer = this.toLayer(Effect.gen(function*() {
+    const api = yield* Api
+    return ({ id }) =>
+      api.importCapture(id).pipe(
+        Effect.match({
+          onSuccess: () => SessionPageMessage.CheckedCapture(),
+          onFailure: (error: ApiError) => SessionPageMessage.FailedCapture({ message: error.message })
+        })
+      )
+  }))
+}
+
 export class RunAction extends Command.Service<RunAction>()("session/RunAction", {
   args: { id: Schema.String, action: ApiAction },
   success: SessionPageMessage,
@@ -141,6 +185,8 @@ export class RunAction extends Command.Service<RunAction>()("session/RunAction",
           return api.setLanguage(id, action.language)
         case "Publish":
           return api.publish(id)
+        case "CancelCapture":
+          return api.cancelCapture(id)
         case "AddNote":
           return api.addNote(id, action.text, action.questionId)
       }
@@ -160,6 +206,10 @@ const SessionPageModel = Schema.Struct({
   levels: Schema.Array(Schema.Finite),
   elapsedMs: Schema.Finite,
   transcribing: Schema.NullOr(Schema.String),
+  starting: Schema.NullOr(Schema.String),
+  checking: Schema.Boolean,
+  checkedAt: Schema.Finite,
+  now: Schema.Finite,
   composing: Schema.NullOr(Schema.String),
   note: Schema.String,
   editing: Schema.NullOr(Draft),
@@ -175,13 +225,23 @@ const SessionPageDef = Html.component({
   props: Schema.Struct({ id: Schema.String }),
   model: SessionPageModel,
   message: SessionPageMessage,
-  queries: { session: { query: GetSession, args: ({ props }) => ({ id: props.id }) } }
+  queries: {
+    session: { query: GetSession, args: ({ props }) => ({ id: props.id }) },
+    config: { query: GetConfig, args: () => ({}) }
+  }
 })
+
+const CHECK_EVERY_MS = 2000
+
+const captureTargetOf = (capture: Capture) => capture.questionId ?? DISCUSSION
 
 const run = (id: string, action: ApiAction) => RunAction.make({ id, action })
 
 const sessionOf = ($: { readonly queries: { readonly session: AsyncResult.AsyncResult<Session, ApiError> } }) =>
   AsyncResult.isSuccess($.queries.session) ? $.queries.session.value : null
+
+const engineOf = ($: { readonly queries: { readonly config: AsyncResult.AsyncResult<Config, ApiError> } }) =>
+  AsyncResult.isSuccess($.queries.config) ? $.queries.config.value.transcriber.engine : null
 
 const startRecording = (target: string) =>
   SessionPageDef.update(($) =>
@@ -195,6 +255,21 @@ const startRecording = (target: string) =>
         composing: null
       }).run(StartRecording.make())
   )
+
+const startCapture = (target: string) =>
+  SessionPageDef.update(($) => {
+    const session = sessionOf($)
+    if (session === null || session.capture || $.model.starting !== null) return $.model
+    return $.evolve({ starting: target, error: null })
+      .run(StartCapture.make({ id: $.props.id, questionId: questionIdOf(target) }))
+  })
+
+const record = (target: string) =>
+  SessionPageDef.update(($) => {
+    const engine = engineOf($)
+    if (engine === null) return $.model
+    return $.combine(recordsByItself(engine) ? startCapture(target) : startRecording(target))
+  })
 
 const stopRecording = SessionPageDef.update(($) => {
   const recording = $.model.recording
@@ -320,7 +395,9 @@ const TranscriptPanel = SessionPageDef.fragment((h, session: Session) =>
       )
     ),
     session.transcript.length === 0
-      ? h.p.class("muted small panel-body").children("Everything you say shows up here, as Hex transcribes it.")
+      ? h.p.class("muted small panel-body").children(
+        `Everything you say shows up here, as ${transcriberName(engineOf(h) ?? "hex")} transcribes it.`
+      )
       : h.ol.class("timeline panel-body").children(
         [...session.transcript].reverse().map((segment) => TranscriptItem(h, session, segment))
       )
@@ -338,7 +415,68 @@ const TranscriptItem = SessionPageDef.fragment((h, session: Session, segment: Se
       )
     ),
     question && h.p.class("timeline-question").children(question.text),
-    h.p.class("timeline-text").children(segment.text)
+    SegmentText(h, segment, "timeline-text")
+  )
+})
+
+const SegmentText = SessionPageDef.fragment((h, segment: Segment, className: string) =>
+  segment.speakers === undefined
+    ? h.p.class(className).children(segment.text)
+    : h.div.class(className, "turns").children(
+      turnsOf(segment).map((turn, index) =>
+        h.p.key(String(index)).class("turn").children(
+          turn.speaker !== null && h.strong.class("speaker").children(turn.speaker),
+          turn.text
+        )
+      )
+    )
+)
+
+const captureCopy = (capture: Capture): readonly [title: string, hint: string] => {
+  switch (capture.stage) {
+    case "starting":
+      return ["Starting Biscotti…", "Waiting for its recording to show up."]
+    case "recording":
+      return [
+        "Recording in Biscotti",
+        capture.detail || "Stop it there when you're done. The transcript arrives here by itself."
+      ]
+    case "transcribing":
+      return [
+        "Biscotti is transcribing…",
+        "The transcript is imported as soon as it's ready. If Biscotti shows an error, retry it there."
+      ]
+    case "missing":
+      return ["Biscotti didn't start recording", capture.detail]
+    case "unreachable":
+      return ["Can't reach Biscotti", capture.detail]
+  }
+}
+
+const CaptureStatus = SessionPageDef.fragment((h, model: Model, capture: Capture, compact: boolean) => {
+  const [title, hint] = captureCopy(capture)
+  const stuck = capture.stage === "missing" || capture.stage === "unreachable"
+  return h.div.class("recorder capture", compact && "compact", capture.stage).attr("aria-live", "polite").children(
+    capture.stage === "recording"
+      ? h.span.class("record-button elsewhere").children(h.span.class("rec-dot"))
+      : stuck
+      ? h.span.class("record-button warning").attr("aria-hidden", "true").children("!")
+      : h.span.class("record-button working").children(h.span.class("spinner light")),
+    h.div.class("recorder-text").children(
+      h.strong(title),
+      h.span.class("capture-hint").children(hint),
+      h.div.class("recorder-row").children(
+        capture.stage === "recording" &&
+          h.span.class("timer").children(
+            duration(Math.max(0, model.now - new Date(capture.startedAt).getTime()))
+          ),
+        h.button.class("link capture-cancel").attr("type", "button").on(
+          "click",
+          SessionPageMessage.ClickedCancelCapture()
+        )
+          .children(stuck ? "Stop waiting" : "Don't import")
+      )
+    )
   )
 })
 
@@ -351,10 +489,30 @@ const Waveform = SessionPageDef.fragment((h, levels: ReadonlyArray<number>) => {
   )
 })
 
-const Recorder_ = SessionPageDef.fragment((h, model: Model, target: string, label: string, compact: boolean) => {
+const Recorder_ = SessionPageDef.fragment((
+  h,
+  model: Model,
+  session: Session,
+  target: string,
+  label: string,
+  compact: boolean
+) => {
+  const engine = engineOf(h)
+  const capture = session.capture ?? null
+  if (capture !== null && captureTargetOf(capture) === target) return CaptureStatus(h, model, capture, compact)
+  if (model.starting === target) {
+    return h.div.class("recorder", compact && "compact", "transcribing").children(
+      h.span.class("record-button working").children(h.span.class("spinner light")),
+      h.div.class("recorder-text").children(
+        h.strong("Opening Biscotti…"),
+        h.span.class("muted small").children("It starts recording right away.")
+      )
+    )
+  }
   const recording = model.recording?.target === target ? model.recording : null
   const transcribing = model.transcribing === target
-  const otherBusy = (model.recording !== null && recording === null) || (model.transcribing !== null && !transcribing)
+  const otherBusy = (model.recording !== null && recording === null) ||
+    (model.transcribing !== null && !transcribing) || engine === null || capture !== null || model.starting !== null
   if (transcribing) {
     return h.div.class("recorder", compact && "compact", "transcribing").children(
       h.span.class("record-button working").children(h.span.class("spinner light")),
@@ -387,7 +545,11 @@ const Recorder_ = SessionPageDef.fragment((h, model: Model, target: string, labe
       .on("click", SessionPageMessage.ClickedRecord({ target })).children(MicIcon(h)),
     h.div.class("recorder-text").children(
       h.strong(label),
-      !compact && h.span.class("muted small").children("Press the button or the space bar, then just talk.")
+      !compact && h.span.class("muted small").children(
+        engine !== null && recordsByItself(engine)
+          ? "Press the button or the space bar: Biscotti records, and labels who said what."
+          : "Press the button or the space bar, then just talk."
+      )
     )
   )
 })
@@ -426,7 +588,7 @@ const DiscussionStage = SessionPageDef.fragment((h, model: Model, session: Sessi
         "What is it for, who asked for it, what do you already know? Then let Claude grill you."
       )
     ),
-    Recorder_(h, model, DISCUSSION, "Record discussion", false),
+    Recorder_(h, model, session, DISCUSSION, "Record discussion", false),
     model.composing === DISCUSSION
       ? NoteComposer(h, model, DISCUSSION, "Type what was said…")
       : h.button.class("link small").attr("type", "button").on(
@@ -484,7 +646,8 @@ const currentQuestion = (session: Session) => {
 const QuestionCard = SessionPageDef.fragment(
   (h, model: Model, session: Session, question: Question, number: number, total: number, isCurrent: boolean) => {
     const answers = session.transcript.filter((s) => s.questionId === question.id)
-    const recording = model.recording?.target === question.id || model.transcribing === question.id
+    const recording = model.recording?.target === question.id || model.transcribing === question.id ||
+      model.starting === question.id || session.capture?.questionId === question.id
     const explanation = isCurrent ? question.explanation ?? null : null
     const explaining = explanation !== null && model.explanationClosed !== question.id
     return h.article.key(question.id)
@@ -514,12 +677,19 @@ const QuestionCard = SessionPageDef.fragment(
             ),
           answers.length > 0 &&
             h.div.class("answers").children(
-              answers.map((answer) => h.blockquote.key(answer.id).children(answer.text))
+              answers.map((answer) => h.blockquote.key(answer.id).children(SegmentText(h, answer, "answer-text")))
             ),
           question.status === "skipped"
             ? h.p.class("muted small").children("Skipped")
             : h.div.class("question-actions").children(
-              Recorder_(h, model, question.id, answers.length > 0 ? "Add to the answer" : "Answer out loud", true),
+              Recorder_(
+                h,
+                model,
+                session,
+                question.id,
+                answers.length > 0 ? "Add to the answer" : "Answer out loud",
+                true
+              ),
               model.composing === question.id
                 ? NoteComposer(h, model, question.id, "Type the answer…")
                 : model.recording?.target !== question.id && model.transcribing !== question.id &&
@@ -669,6 +839,10 @@ export const SessionPageNoDeps = SessionPageDef.make({
     levels: [],
     elapsedMs: 0,
     transcribing: null,
+    starting: null,
+    checking: false,
+    checkedAt: 0,
+    now: 0,
     composing: null,
     note: "",
     editing: null,
@@ -678,7 +852,7 @@ export const SessionPageNoDeps = SessionPageDef.make({
     error: null
   }),
   update: {
-    ClickedRecord: ($, { target }) => $.combine(startRecording(target)),
+    ClickedRecord: ($, { target }) => $.combine(record(target)),
     SucceededStartRecording: ($) =>
       $.evolve({ recording: (r) => (r === null ? null : { target: r.target, live: true }) }),
     FailedStartRecording: ($, { message }) => $.evolve({ recording: null, error: message }),
@@ -688,6 +862,22 @@ export const SessionPageNoDeps = SessionPageDef.make({
     ClickedCancelRecording: ($) => $.evolve({ recording: null, levels: [] }).run(CancelRecording.make()),
     SucceededTranscribe: ($) => $.evolve({ transcribing: null, levels: [] }),
     FailedTranscribe: ($, { message }) => $.evolve({ transcribing: null, levels: [], error: message }),
+    SucceededStartCapture: ($) => $.evolve({ starting: null, checking: false, checkedAt: 0 }),
+    FailedStartCapture: ($, { message }) => $.evolve({ starting: null, error: message }),
+    TickedCapture: ($, { now }) =>
+      $.model.checking || now - $.model.checkedAt < CHECK_EVERY_MS
+        ? $.evolve({ now })
+        : $.evolve({ now, checking: true, checkedAt: now }).run(ImportCapture.make({ id: $.props.id })),
+    CheckedCapture: ($) => $.evolve({ checking: false }),
+    FailedCapture: ($, { message }) => $.evolve({ checking: false, error: message }),
+    ClickedCancelCapture: ($) => {
+      const capture = sessionOf($)?.capture
+      if (!capture) return $.model
+      const stillRecording = capture.stage === "starting" || capture.stage === "recording"
+      return $.evolve({
+        error: stillRecording ? "Biscotti is still recording. Stop it there before you record again." : null
+      }).run(run($.props.id, ApiAction.CancelCapture()))
+    },
     ClickedType: ($, { target }) => $.evolve({ composing: target, note: "" }),
     UpdatedNote: ($, { text }) => $.evolve({ note: text }),
     SubmittedNote: ($) =>
@@ -729,10 +919,16 @@ export const SessionPageNoDeps = SessionPageDef.make({
       if (session === null || $.model.composing !== null || $.model.editing !== null) return $.model
       if ($.model.recording !== null) return $.combine(stopRecording)
       const firstOpen = session.questions.find((q) => q.status === "open")
-      return $.combine(startRecording(firstOpen?.id ?? DISCUSSION))
+      return $.combine(record(firstOpen?.id ?? DISCUSSION))
     }
   },
-  subscriptions: ({ model }) => [
+  subscriptions: ({ model, queries }) => [
+    AsyncResult.isSuccess(queries.session) && queries.session.value.capture &&
+    Subscription.make("capture", queries.session.value.capture.id, () =>
+      Stream.tick("1 second").pipe(
+        Stream.mapEffect(() => Effect.clockWith((clock) => clock.currentTimeMillis)),
+        Stream.map((now) => SessionPageMessage.TickedCapture({ now }))
+      )),
     model.recording !== null && model.recording.live &&
     Subscription.make("levels", model.recording.target, () =>
       Stream.unwrap(Effect.gen(function*() {
@@ -756,8 +952,11 @@ export const SessionPage = SessionPageNoDeps.pipe(
       StartRecording.layer,
       StopAndTranscribe.layer,
       CancelRecording.layer,
+      StartCapture.layer,
+      ImportCapture.layer,
       RunAction.layer,
-      GetSession.layer
+      GetSession.layer,
+      GetConfig.layer
     ).pipe(
       Layer.provide(Api.layer)
     )
