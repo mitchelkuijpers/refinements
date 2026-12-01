@@ -32,6 +32,7 @@ const main = Effect.gen(function*() {
 
   const command = Command.make("refinements", {
     demo: Flag.Boolean("demo").pipe(
+      Flag.withDefault(false),
       Flag.withDescription("a fake issue tracker and a scripted Claude, no tokens spent")
     ),
     port: Flag.Int("port").pipe(Flag.withDescription("port to listen on (default 5180, or PORT)"), Flag.optional),
