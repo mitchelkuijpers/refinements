@@ -20,7 +20,7 @@ export default defineConfig(({ command, isSsrBuild, mode }) => {
     build: { outDir: isSsrBuild ? "dist/server" : "dist/client", emptyOutDir: true },
     ...(command === "build" ? { ssr: { noExternal: true, external: ["@anthropic-ai/claude-agent-sdk"] } } : {}),
     server: {
-      allowedHosts: ["avisi-refinement.exe.xyz"],
+      allowedHosts: [".exe.xyz"],
       port: Number(process.env.PORT ?? 5180),
       host: process.env.HOST ?? "localhost"
     }
