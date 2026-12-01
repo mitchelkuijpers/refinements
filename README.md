@@ -26,10 +26,11 @@ Every round resumes the same agent session, so what Claude learned about the cod
 ## Install it (on the Mac with Hex)
 
 ```sh
-pnpm pack                                   # builds refinements-<version>.tgz
-npm install -g ./refinements-0.1.0.tgz      # on the Mac; needs Node 22.12+
+npm install -g https://github.com/mitchelkuijpers/refinements/releases/download/v0.1.0/refinements-0.1.0.tgz
 refinements                                 # http://localhost:5180, opens the browser
 ```
+
+Needs Node 22.12+. Each [release](https://github.com/mitchelkuijpers/refinements/releases) has its own install line; the same command updates. To release: bump `version` in `package.json`, then push a matching tag (`git tag v0.2.0 && git push origin v0.2.0`). The Release workflow builds, checks that it installs and starts, and publishes it. For a local build, `pnpm pack` makes the same `.tgz`.
 
 The first run creates `~/.config/refinements/.env` from `.env.example`: set `GITLAB_TOKEN` there and start it again. Sessions and project checkouts go to `~/.local/share/refinements`. `refinements --demo` runs it without GitLab or Claude (its sessions are kept apart), and `refinements --help` lists the options.
 
