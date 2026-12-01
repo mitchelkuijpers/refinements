@@ -37,13 +37,17 @@ jobs:
       - name: Installs and starts
         run: |
           npm install -g "./refinements-$VERSION.tgz"
+          # Node's own bin folder (node and refinements) before mise's shims,
+          # which stop working once HOME changes below.
+          export PATH="$(npm prefix -g)/bin:$PATH"
           refinements --version
+          # A clean home, like a first install.
           export HOME="$RUNNER_TEMP/home"
-          refinements --demo --no-open --port 5180 &
+          refinements --demo --no-open --port 5180 > "$RUNNER_TEMP/refinements.log" 2>&1 &
+          trap 'kill %1 2>/dev/null; echo "--- server log"; cat "$RUNNER_TEMP/refinements.log"' EXIT
           for i in $(seq 1 40); do curl -sf localhost:5180/api/config && break; sleep 0.5; done
           curl -sf "localhost:5180/api/projects?search=" > /dev/null
           curl -sf localhost:5180/ | grep -q '<div id="app">'
-          kill %1
 
       - name: Release
         env:
