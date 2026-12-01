@@ -246,9 +246,6 @@ const routes: Array<[string, RegExp, Handler]> = [
   ["GET", /^\/api\/projects$/, (_req, _params, url) => projects(url.searchParams.get("search") ?? "")],
   ["GET", /^\/api\/backlog$/, (_req, _params, url) => backlog(url.searchParams.get("project") ?? "")],
   ["POST", /^\/api\/triage$/, async (req) => triage(await readJson(req))],
-  ["GET", /^\/api\/projects$/, (_req, _params, url) => projects(url.searchParams.get("search") ?? "")],
-  ["GET", /^\/api\/backlog$/, (_req, _params, url) => backlog(url.searchParams.get("project") ?? "")],
-  ["POST", /^\/api\/triage$/, async (req) => triage(await readJson(req))],
   ["POST", /^\/api\/sessions$/, async (req) => view(await createSession(await readJson(req)) as Agent.StoredSession)],
   ["GET", /^\/api\/sessions\/([\w-]+)$/, async (_req, [id]) => view(await mustLoad(id!))],
   [

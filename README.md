@@ -23,7 +23,18 @@ To try it without tokens, run `DEMO=1 pnpm dev`: a small fake GitLab with exampl
 
 Every round resumes the same agent session, so what Claude learned about the code in round one is still there in round five.
 
-## Run it (on the Mac with Hex)
+## Install it (on the Mac with Hex)
+
+```sh
+npm install -g https://github.com/mitchelkuijpers/refinements/releases/download/v0.1.0/refinements-0.1.0.tgz
+refinements                                 # http://localhost:5180, opens the browser
+```
+
+Needs Node 22.12+. Each [release](https://github.com/mitchelkuijpers/refinements/releases) has its own install line; the same command updates. To release: bump `version` in `package.json`, then push a matching tag (`git tag v0.2.0 && git push origin v0.2.0`). The Release workflow builds, checks that it installs and starts, and publishes it. For a local build, `pnpm pack` makes the same `.tgz`.
+
+The first run creates `~/.config/refinements/.env` from `.env.example`: set `GITLAB_TOKEN` there and start it again. Sessions and project checkouts go to `~/.local/share/refinements`. `refinements --demo` runs it without GitLab or Claude (its sessions are kept apart), and `refinements --help` lists the options.
+
+## Develop it
 
 ```sh
 mise install           # Node 26 and pnpm, from mise.toml
@@ -34,11 +45,12 @@ mise run dev           # http://localhost:5180
 
 `mise run demo` starts it without GitLab or Claude, and `mise run check` runs the typecheck and the explanation checks.
 
-Without mise: Node 26 and pnpm, then `pnpm install`, `cp .env.example .env` and `pnpm dev`. Also needs [Hex](https://github.com/anomalyco/hex) with its `hex` CLI on `PATH` (or `HEX_BIN`), and Claude credentials (`ANTHROPIC_API_KEY` or a Claude Code login). The home page shows whether Hex and GitLab are reachable.
+Without mise: Node 26 and pnpm, then `pnpm install`, `cp .env.example .env` and `pnpm dev`. Also needs [Hex](https://github.com/anomalyco/hex) in Applications (or its `hex` CLI on `PATH`, or `HEX_BIN`), and Claude credentials (`ANTHROPIC_API_KEY` or a Claude Code login). The home page shows whether Hex and GitLab are reachable.
 
 ## Layout
 
 - `server/`: the JSON API, mounted on Vite's dev server (one process, one port)
+  - `main.ts`: the installed `refinements` command: serves the build from `pnpm build` and the same API, without Vite
   - `api.ts`: routes; agent runs are asynchronous and the UI polls while they run
   - `agent.ts`: the grilling and drafting prompts, plus the transcript comment
   - `hex.ts`: `hex transcribe <file>` (WebM/Opus straight from the browser)
