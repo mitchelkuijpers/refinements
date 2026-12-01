@@ -30,7 +30,7 @@ npm install -g https://github.com/mitchelkuijpers/refinements/releases/download/
 refinements                                 # http://localhost:5180, opens the browser
 ```
 
-Needs Node 22.12+. Each [release](https://github.com/mitchelkuijpers/refinements/releases) has its own install line; the same command updates. To release: bump `version` in `package.json`, then push a matching tag (`git tag v0.2.0 && git push origin v0.2.0`). The Release workflow builds, checks that it installs and starts, and publishes it. For a local build, `pnpm pack` makes the same `.tgz`.
+Needs Node 22.12+, [Hex](https://github.com/anomalyco/hex) in Applications (or its `hex` CLI on `PATH`, or `HEX_BIN`), and Claude credentials (`ANTHROPIC_API_KEY` or a Claude Code login). The home page shows whether Hex and GitLab are reachable. Each [release](https://github.com/mitchelkuijpers/refinements/releases) has its own install line; the same command updates.
 
 The first run creates `~/.config/refinements/.env` from `.env.example`: set `GITLAB_TOKEN` there and start it again. Sessions and project checkouts go to `~/.local/share/refinements`. `refinements --demo` runs it without GitLab or Claude (its sessions are kept apart), and `refinements --help` lists the options.
 
@@ -43,32 +43,6 @@ mise run setup         # packages, Playwright's Chromium, .env from the example
 mise run dev           # http://localhost:5180
 ```
 
-`mise run demo` starts it without GitLab or Claude, and `mise run check` runs the typecheck, the linter and the explanation checks.
+`mise run demo` starts it without GitLab or Claude.
 
-Without mise: Node 26 and pnpm, then `pnpm install`, `cp .env.example .env` and `pnpm dev`. Also needs [Hex](https://github.com/anomalyco/hex) in Applications (or its `hex` CLI on `PATH`, or `HEX_BIN`), and Claude credentials (`ANTHROPIC_API_KEY` or a Claude Code login). The home page shows whether Hex and GitLab are reachable.
-
-## Layout
-
-Server and UI are both [Effect v4](https://effect.website/docs/v4/getting-started/installation). The server is a set of services composed with layers, and the API is one `HttpApi` definition that the server implements and the UI derives its client from.
-
-- `server/`: the JSON API, mounted on Vite's dev server (one process, one port)
-  - `main.ts`: the installed `refinements` command (an `effect/cli` command): serves the build from `pnpm build` and the same API, without Vite
-  - `Http.ts`: the API's handlers; `dev.ts` mounts them on Vite
-  - `Refinements.ts`: what a session does. Agent runs are fibers in the background, one per session, and the UI polls while they run
-  - `Claude.ts`: the grilling and drafting prompts and the Agent SDK run; `ClaudeFake.ts` is the scripted one for demo mode
-  - `Hex.ts`: `hex transcribe <file>` (WebM/Opus straight from the browser)
-  - `GitLab.ts`: issue fetch/update, comments, project checkout; `GitLabFake.ts` is the in-memory one for demo mode
-  - `SessionStore.ts`: sessions as JSON files in `data/sessions/`
-  - `TranscriptNote.ts`: the transcript comment posted when publishing
-- `src/`: the UI, built with [Effect UI](https://ui.effect.website)
-  - `domain/Api.ts`: the API (routes, payloads, errors) shared by server and UI
-  - `domain/Session.ts`, `domain/Project.ts`: the Schemas shared by server and UI
-  - `pages/HomePage.ts`, `pages/sessions/SessionPage.ts`
-  - `services/Api.ts`: the UI's client for the API
-  - `services/Recorder.ts`: the microphone (MediaRecorder + level meter)
-
-Claude's explanations are freeform HTML, so they render in an iframe with `sandbox="allow-scripts"` and no `allow-same-origin`: their scripts run in an opaque origin and can't read the app, its cookies or its API. A CSP blocks every request except Mermaid, Chart.js and the fonts, and `postMessage` is the only channel out (`src/components/Explanation.ts`).
-
-The code has no comments: names, types and small functions carry the intent, and `local/no-comments` (`lint/no-comments.js`) fails the lint on any comment except tool directives such as `oxlint-disable` or `@ts-expect-error`. `pnpm lint --fix` removes them.
-
-`pnpm typecheck` runs TypeScript through [`@effect/tsgo`](https://github.com/Effect-TS/tsgo), which adds Effect's own diagnostics. `pnpm lint` runs [Oxlint](https://oxc.rs) with Effect's rules (the `recommended` preset from `@effect/tsgo`, see `.oxlintrc.json`), and any warning fails it. Its `outdated-api` rule flags Effect APIs that were removed or renamed in v4. For the same diagnostics in your editor, point it at `node_modules/.bin/effect-tsgo` as its TypeScript server (`effect-tsgo tsc --lsp --stdio`).
+Without mise: Node 26 and pnpm, then `pnpm install`, `cp .env.example .env` and `pnpm dev`.
