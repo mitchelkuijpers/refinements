@@ -10,7 +10,7 @@ run = [
   "pnpm install",
   "pnpm exec playwright install chromium",
   "test -f .env || cp .env.example .env",
-  "hk install --mise",
+  "git config core.hooksPath .githooks",
 ]
 
 [tasks.dev]
