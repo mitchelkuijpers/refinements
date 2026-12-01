@@ -45,6 +45,6 @@ mise run dev           # http://localhost:5180
 
 `mise run demo` starts it without GitLab or Claude.
 
-The git hooks (hk, see `hk.pkl`) format staged files with dprint on commit, and run the typecheck, lint and format check on push. `mise run fix` formats everything.
+The git hooks (hk, see `hk.pkl`) format staged files with dprint on commit, and run the typecheck, lint and format check on push. The hook scripts live in `.githooks/`, so a branch from before they were added simply has no hooks. `mise run fix` formats everything.
 
 Without mise: Node 26 and pnpm, then `pnpm install`, `cp .env.example .env` and `pnpm dev`.
