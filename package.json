@@ -2,7 +2,7 @@
   "name": "refinements",
   "private": true,
   "version": "0.1.0",
-  "description": "Voice-driven ticket refinement: talk about a GitLab issue, get grilled by Claude with the source code, publish the refined ticket.",
+  "description": "Voice-driven ticket refinement: talk about a GitLab or GitHub issue, get grilled by Claude with the source code, publish the refined ticket.",
   "type": "module",
   "bin": {
     "refinements": "bin/refinements.js"
@@ -23,6 +23,7 @@
     "prepack": "pnpm build",
     "typecheck": "effect-tsgo tsc --noEmit",
     "verify:explanations": "node scripts/verify-explanations.ts",
+    "verify:github": "node scripts/verify-github.ts",
     "lint": "effect-tsgo oxlint --type-aware --deny-warnings",
     "format": "dprint fmt",
     "format:check": "dprint check"

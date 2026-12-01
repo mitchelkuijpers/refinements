@@ -1,4 +1,5 @@
 import { type Backlog, type Candidate, Triage, type TriageStatus } from "#domain/Project"
+import { providerName } from "#domain/Provider"
 import { ApiError, Language, Session, SessionsTag } from "#domain/Session"
 import { GetBacklog } from "#queries/GetBacklog"
 import { GetConfig } from "#queries/GetConfig"
@@ -163,7 +164,9 @@ export const RepoPageNoDeps = Html.component({
               h.p.class("pick-empty").children(
                 "Give an issue the ",
                 h.code(backlog.label),
-                " label in GitLab and it shows up here."
+                AsyncResult.isSuccess(h.queries.config)
+                  ? ` label in ${providerName(h.queries.config.value.provider)} and it shows up here.`
+                  : " label and it shows up here."
               ),
             model.triage !== null && model.triage.suggestion !== "" &&
               h.p.class("claude-line").children(h.b("Claude"), model.triage.suggestion),

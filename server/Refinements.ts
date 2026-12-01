@@ -1,6 +1,7 @@
 import { Config, Context, Effect, FiberMap, Layer, Path } from "effect"
-import { BadRequest, ClaudeError, GitLabError, HexError, NoSpeech, SessionNotFound } from "../src/domain/Api.ts"
+import { BadRequest, ClaudeError, HexError, IssueTrackerError, NoSpeech, SessionNotFound } from "../src/domain/Api.ts"
 import type { Backlog, Project, Triage } from "../src/domain/Project.ts"
+import { providerName } from "../src/domain/Provider.ts"
 import {
   type Config as AppConfig,
   type Draft,
@@ -10,21 +11,21 @@ import {
   type Segment
 } from "../src/domain/Session.ts"
 import { Claude } from "./Claude.ts"
-import { GitLab } from "./GitLab.ts"
 import { Hex } from "./Hex.ts"
+import { IssueTracker } from "./IssueTracker.ts"
 import { SessionStore, type StoredSession } from "./SessionStore.ts"
 import { transcriptNote } from "./TranscriptNote.ts"
 
 export class Refinements extends Context.Service<Refinements, {
   readonly config: Effect.Effect<AppConfig>
-  readonly projects: (search: string) => Effect.Effect<ReadonlyArray<Project>, GitLabError>
-  readonly backlog: (project: string) => Effect.Effect<Backlog, BadRequest | GitLabError>
-  readonly triage: (project: string, language: Language) => Effect.Effect<Triage, GitLabError | ClaudeError>
+  readonly projects: (search: string) => Effect.Effect<ReadonlyArray<Project>, IssueTrackerError>
+  readonly backlog: (project: string) => Effect.Effect<Backlog, BadRequest | IssueTrackerError>
+  readonly triage: (project: string, language: Language) => Effect.Effect<Triage, IssueTrackerError | ClaudeError>
   readonly sessions: SessionStore["Service"]["list"]
   readonly session: (id: string) => Effect.Effect<StoredSession, SessionNotFound>
   readonly create: (
     input: { issue: string; repoPath: string; language: Language }
-  ) => Effect.Effect<StoredSession, GitLabError>
+  ) => Effect.Effect<StoredSession, IssueTrackerError>
   readonly record: (
     id: string,
     input: { audio: Uint8Array; mime: string; durationMs: number; questionId: string | null }
@@ -38,13 +39,13 @@ export class Refinements extends Context.Service<Refinements, {
   readonly saveDraft: (id: string, draft: Draft) => Effect.Effect<StoredSession, SessionNotFound>
   readonly skip: (id: string, questionId: string) => Effect.Effect<StoredSession, SessionNotFound>
   readonly setLanguage: (id: string, language: Language) => Effect.Effect<StoredSession, SessionNotFound>
-  readonly publish: (id: string) => Effect.Effect<StoredSession, SessionNotFound | BadRequest | GitLabError>
+  readonly publish: (id: string) => Effect.Effect<StoredSession, SessionNotFound | BadRequest | IssueTrackerError>
 }>()("refinements/Refinements") {
   static readonly layerNoDeps = Layer.effect(
     Refinements,
     Effect.gen(function*() {
       const store = yield* SessionStore
-      const gitlab = yield* GitLab
+      const tracker = yield* IssueTracker
       const hex = yield* Hex
       const claude = yield* Claude
       const path = yield* Path.Path
@@ -53,6 +54,8 @@ export class Refinements extends Context.Service<Refinements, {
       const oneAgentRunPerSession = yield* FiberMap.make<string>()
 
       const now = Effect.map(Effect.clockWith((clock) => clock.currentTimeMillis), (ms) => new Date(ms).toISOString())
+
+      const here = (session: StoredSession) => session.issue.provider === tracker.provider
 
       const isSameLocalDay = (iso: string | null, today: string) =>
         iso !== null && new Date(iso).toDateString() === new Date(today).toDateString()
@@ -166,46 +169,47 @@ export class Refinements extends Context.Service<Refinements, {
 
       return Refinements.of({
         config: Effect.map(hex.status, (status) => ({
-          gitlabConfigured: gitlab.configured,
+          provider: tracker.provider,
+          trackerConfigured: tracker.configured,
           hexAvailable: status.available,
           hexDetail: status.detail,
           defaultRepoPath
         })),
 
         projects: (search) =>
-          Effect.all([gitlab.listProjects(search), store.all], { concurrency: 2 }).pipe(
+          Effect.all([tracker.listProjects(search), store.all], { concurrency: 2 }).pipe(
             Effect.map(([found, sessions]) => {
-              const last = sessions[0]?.issue.projectPath
+              const last = sessions.find(here)?.issue.projectPath
               return found.map((project) => ({ ...project, lastUsed: project.path === last }))
             })
           ),
 
         backlog: Effect.fn("Refinements.backlog")(function*(project) {
           if (project === "") return yield* new BadRequest({ message: "Which project?" })
-          const [candidates, sessions, today] = yield* Effect.all([gitlab.listCandidates(project), store.all, now], {
+          const [candidates, sessions, today] = yield* Effect.all([tracker.listCandidates(project), store.all, now], {
             concurrency: 2
           })
-          const here = sessions.filter((s) => s.issue.projectPath === project)
+          const inProject = sessions.filter((s) => here(s) && s.issue.projectPath === project)
           return {
             project,
-            label: gitlab.labels.toRefine,
+            label: tracker.labels.toRefine,
             candidates: candidates.map((c) => ({
               ...c,
-              sessionId: here.find((s) => s.issue.iid === c.iid && s.publishedAt === null)?.id ?? null
+              sessionId: inProject.find((s) => s.issue.iid === c.iid && s.publishedAt === null)?.id ?? null
             })),
-            refinedToday: here
+            refinedToday: inProject
               .filter((s) => isSameLocalDay(s.publishedAt, today))
               .map((s) => ({ iid: s.issue.iid, title: s.issue.title, sessionId: s.id }))
           }
         }),
 
         triage: Effect.fn("Refinements.triage")(function*(project, language) {
-          const candidates = yield* gitlab.listCandidates(project)
+          const candidates = yield* tracker.listCandidates(project)
           if (candidates.length === 0) return { suggestion: "", issues: [] }
           const inputs = yield* Effect.forEach(
             candidates,
             (c) =>
-              Effect.map(gitlab.fetchIssue(`${project}#${c.iid}`), (issue) => ({
+              Effect.map(tracker.fetchIssue(`${project}#${c.iid}`), (issue) => ({
                 issue,
                 blockedBy: c.blockedBy.map((b) => b.reference)
               })),
@@ -224,13 +228,15 @@ export class Refinements extends Context.Service<Refinements, {
         session: store.load,
 
         create: Effect.fn("Refinements.create")(function*(input) {
-          const issue = yield* gitlab.fetchIssue(input.issue)
-          const open = (yield* store.all).find((s) => reference(s.issue) === reference(issue) && s.publishedAt === null)
+          const issue = yield* tracker.fetchIssue(input.issue)
+          const open = (yield* store.all).find((s) =>
+            here(s) && reference(s.issue) === reference(issue) && s.publishedAt === null
+          )
           if (open) return open
           const requested = input.repoPath.trim()
           const repoPath = requested !== ""
             ? path.resolve(requested.replace(/^~(?=$|\/)/, home))
-            : yield* gitlab.checkoutProject(issue.projectPath)
+            : yield* tracker.checkoutProject(issue.projectPath)
           const at = yield* now
           return yield* store.save({
             id: yield* store.newId,
@@ -278,9 +284,16 @@ export class Refinements extends Context.Service<Refinements, {
         publish: Effect.fn("Refinements.publish")(function*(id) {
           const session = yield* store.load(id)
           if (!session.draft) return yield* new BadRequest({ message: "Draft the refined ticket first." })
+          if (!here(session)) {
+            return yield* new BadRequest({
+              message: `This session belongs to ${providerName(session.issue.provider)}, and this instance works with ${
+                providerName(tracker.provider)
+              }. Set ISSUE_TRACKER=${session.issue.provider} and restart to publish it.`
+            })
+          }
           const { iid, projectPath } = session.issue
-          yield* gitlab.updateIssue(projectPath, iid, session.draft)
-          yield* gitlab.addNote(projectPath, iid, transcriptNote(session))
+          yield* tracker.updateIssue(projectPath, iid, session.draft)
+          yield* tracker.addNote(projectPath, iid, transcriptNote(session))
           const at = yield* now
           return yield* store.update(id, (s) => ({ ...s, publishedAt: at }))
         })
@@ -289,6 +302,6 @@ export class Refinements extends Context.Service<Refinements, {
   )
 
   static readonly layer = this.layerNoDeps.pipe(
-    Layer.provide([SessionStore.layer, GitLab.layer, Hex.layer, Claude.layer])
+    Layer.provide([SessionStore.layer, IssueTracker.layer, Hex.layer, Claude.layer])
   )
 }

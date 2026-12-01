@@ -2,6 +2,7 @@ import { type Options, query, type SDKMessage } from "@anthropic-ai/claude-agent
 import { Config, Context, Effect, Layer, Path, Schema, Stream } from "effect"
 import { ClaudeError } from "../src/domain/Api.ts"
 import { Triage } from "../src/domain/Project.ts"
+import { type Provider, providerName } from "../src/domain/Provider.ts"
 import { CodeRef, Draft, type Issue, type Language, type Session } from "../src/domain/Session.ts"
 import { DemoMode } from "./Demo.ts"
 import type { StoredSession } from "./SessionStore.ts"
@@ -96,20 +97,23 @@ const GRILL_SCHEMA = {
   }
 } as const
 
-const DRAFT_SCHEMA = {
+const draftSchema = (provider: Provider) => ({
   type: "object",
   additionalProperties: false,
   required: ["title", "description"],
   properties: {
     title: { type: "string" },
-    description: { type: "string", description: "The full issue description in GitLab Flavored Markdown." }
+    description: {
+      type: "string",
+      description: `The full issue description in ${providerName(provider)} Flavored Markdown.`
+    }
   }
-} as const
+} as const)
 
-const systemAppend = (language: Language) =>
+const systemAppend = (provider: Provider, language: Language) =>
   `
 You are facilitating a backlog refinement for a software team. The team sits
-around one laptop and talks about a GitLab issue; their speech is transcribed
+around one laptop and talks about a ${providerName(provider)} issue; their speech is transcribed
 by a local speech-to-text model, so expect transcription errors and mixed
 Dutch and English, and read it charitably.
 
@@ -217,7 +221,7 @@ const draftPrompt = (session: Session) =>
 ## Full refinement transcript
 ${segmentText(session, 0)}
 
-Now write the refined issue in ${languageName(session.language)}, in GitLab
+Now write the refined issue in ${languageName(session.language)}, in ${providerName(session.issue.provider)}
 Flavored Markdown, for the developer who will build it. Keep the original
 intent. Use these sections, with headings in ${languageName(session.language)}:
 goal and context, scope, out of scope, acceptance criteria as a task list
@@ -329,7 +333,11 @@ const layerLive = Layer.effect(
           allowedTools: ["Read", "Grep", "Glob"],
           permissionMode: "dontAsk",
           settingSources: ["project"],
-          systemPrompt: { type: "preset", preset: "claude_code", append: systemAppend(session.language) },
+          systemPrompt: {
+            type: "preset",
+            preset: "claude_code",
+            append: systemAppend(session.issue.provider, session.language)
+          },
           outputFormat: { type: "json_schema", schema: jsonSchema },
           maxTurns: 60,
           ...(resume ? { resume } : {})
@@ -375,7 +383,14 @@ const layerLive = Layer.effect(
             Effect.withSpan("Claude.grill")
           ),
       draft: (session, onActivity) =>
-        resumeOrStartFresh(session, draftPrompt(session), draftPrompt(session), DRAFT_SCHEMA, Draft, onActivity).pipe(
+        resumeOrStartFresh(
+          session,
+          draftPrompt(session),
+          draftPrompt(session),
+          draftSchema(session.issue.provider),
+          Draft,
+          onActivity
+        ).pipe(
           Effect.withSpan("Claude.draft")
         ),
       triage: (inputs, language) => {

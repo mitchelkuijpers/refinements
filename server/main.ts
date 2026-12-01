@@ -5,8 +5,10 @@ import { HttpRouter, HttpServer, HttpStaticServer } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { createServer } from "node:http"
 import { homedir } from "node:os"
+import { providerName, tokenSetting } from "../src/domain/Provider.ts"
 import { DemoMode } from "./Demo.ts"
 import { ApiRoutes } from "./Http.ts"
+import { ProviderConfig } from "./IssueTracker.ts"
 
 const PackageJson = Schema.fromJsonString(Schema.Struct({ version: Schema.String }))
 
@@ -29,7 +31,9 @@ const main = Effect.gen(function*() {
   const dataDir = yield* xdg("XDG_DATA_HOME", path.join(".local", "share"))
 
   const command = Command.make("refinements", {
-    demo: Flag.Boolean("demo").pipe(Flag.withDescription("fake GitLab and a scripted Claude, no tokens spent")),
+    demo: Flag.Boolean("demo").pipe(
+      Flag.withDescription("a fake issue tracker and a scripted Claude, no tokens spent")
+    ),
     port: Flag.Int("port").pipe(Flag.withDescription("port to listen on (default 5180, or PORT)"), Flag.optional),
     host: Flag.String("host").pipe(
       Flag.withDescription("host to listen on (default localhost, or HOST)"),
@@ -60,7 +64,8 @@ const main = Effect.gen(function*() {
         (yield* Config.Port("PORT").pipe(Config.withDefault(5180)).parse(flagsThenEnvThenFile))
       const host = Option.getOrUndefined(flags.host) ??
         (yield* Config.String("HOST").pipe(Config.withDefault("localhost")).parse(flagsThenEnvThenFile))
-      const tokenSet = yield* Config.String("GITLAB_TOKEN").pipe(
+      const provider = yield* ProviderConfig.parse(flagsThenEnvThenFile)
+      const tokenSet = yield* Config.String(tokenSetting(provider)).pipe(
         Config.withDefault(""),
         Config.map((token) => token !== "")
       ).parse(flagsThenEnvThenFile)
@@ -78,9 +83,9 @@ const main = Effect.gen(function*() {
       const AnnounceOnceListening = Layer.effectDiscard(
         Effect.gen(function*() {
           yield* HttpServer.HttpServer
-          yield* Console.log(`Refinements ${url}${demo ? " (demo)" : ""}`)
+          yield* Console.log(`Refinements ${url} · ${providerName(provider)}${demo ? " (demo)" : ""}`)
           yield* Console.log(`Settings    ${configFile}`)
-          if (!demo && !tokenSet) yield* Console.log("            set GITLAB_TOKEN there, or try --demo")
+          if (!demo && !tokenSet) yield* Console.log(`            set ${tokenSetting(provider)} there, or try --demo`)
           if (flags.open) {
             const opener = process.platform === "darwin"
               ? "open"
@@ -110,7 +115,7 @@ const main = Effect.gen(function*() {
             : Effect.fail(error))
       )
     })).pipe(
-      Command.withDescription(`Talk through a GitLab issue, get grilled by Claude, publish the refined ticket.
+      Command.withDescription(`Talk through a GitLab or GitHub issue, get grilled by Claude, publish the refined ticket.
 
 Settings: ${configFile}
 Data:     ${dataDir}`)

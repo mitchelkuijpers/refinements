@@ -1,27 +1,42 @@
 # Refinements
 
-Refine a GitLab issue by talking about it. The team sits around one laptop, talks the ticket through, and Claude grills you with the actual source code in hand. Your answers become the refined ticket, and the full transcript goes along with it.
+Refine a GitLab or GitHub issue by talking about it. The team sits around one laptop, talks the ticket through, and Claude grills you with the actual source code in hand. Your answers become the refined ticket, and the full transcript goes along with it.
 
 ```
-GitLab issue ──▶ talk (Hex · Parakeet v3, local) ──▶ Claude reads the code, asks 1–3 questions
+issue ─────────▶ talk (Hex · Parakeet v3, local) ──▶ Claude reads the code, asks 1–3 questions
                         ▲                                         │
                         └──────────── answer out loud ◀───────────┘
                                          │
-                              refined ticket ──▶ GitLab (description + transcript comment)
+                              refined ticket ──▶ GitLab or GitHub (description + transcript comment)
 ```
 
 ## How a session goes
 
-1. **Pick a repository**: your GitLab projects, most recently active first, with how many issues carry the `ready-for-refinement` label. The app stays on it until you click Change. Pasting an issue link still works as a shortcut.
-2. **Pick a ticket**: the labelled issues, with their open "is blocked by" links (GitLab Premium). "Help me pick" has Claude read the issues (not the code) and suggest an order, marking ones that are unclear or too big. The project is cloned into `.repos/` (or `REPO_PATH` is used), and the ticket language is Nederlands or English.
+1. **Pick a repository**: your GitLab projects or GitHub repositories, most recently active first, with how many issues carry the `ready-for-refinement` label. The app stays on it until you click Change. Pasting an issue link still works as a shortcut.
+2. **Pick a ticket**: the labelled issues, with their open "is blocked by" links (GitLab Premium, or GitHub issue dependencies). "Help me pick" has Claude read the issues (not the code) and suggest an order, marking ones that are unclear or too big. The project is cloned into `.repos/` (or `REPO_PATH` is used), and the ticket language is Nederlands or English.
 3. **Talk**: press the big red button (or the space bar) and discuss the ticket. Hex transcribes each recording locally.
 4. **Grill**: Claude (Agent SDK, read-only `Read`/`Grep`/`Glob` in the checkout) reads the issue, the comments and what you said, explores the code, and asks concrete questions with file references. Answer each one out loud, type it, or skip it. When a round is done, the next one starts by itself; the readiness ring shows how close the ticket is to ready.
-5. **Draft**: "Write the ticket" turns everything into a GitLab Markdown description with goal, scope, out of scope, acceptance criteria, technical notes and open questions. Edit it if you want.
+5. **Draft**: "Write the ticket" turns everything into a Markdown description with goal, scope, out of scope, acceptance criteria, technical notes and open questions. Edit it if you want.
 6. **Publish**: replaces the issue's title and description, adds the questions, answers and discussion as a collapsible comment, and swaps `ready-for-refinement` for `ready-for-development`. Then on to the next ticket.
 
-To try it without tokens, run `DEMO=1 pnpm dev`: a small fake GitLab with example projects and issues, and a scripted Claude, so no tokens are spent.
+To try it without tokens, run `DEMO=1 pnpm dev`: a small fake GitLab with example projects and issues, and a scripted Claude, so no tokens are spent. `ISSUE_TRACKER=github DEMO=1 pnpm dev` does the same with a fake GitHub.
 
 Every round resumes the same agent session, so what Claude learned about the code in round one is still there in round five.
+
+## GitLab or GitHub
+
+One running instance works with one issue tracker. `ISSUE_TRACKER=gitlab` or `ISSUE_TRACKER=github` picks it. Without that setting it is GitHub when only `GITHUB_TOKEN` is set, and GitLab otherwise.
+
+|                 | GitLab                              | GitHub                                                                                                                    |
+| --------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Token           | `GITLAB_TOKEN` with the `api` scope | `GITHUB_TOKEN`: classic with the `repo` scope, or fine-grained with Issues (read and write), Contents and Metadata (read) |
+| Self-hosted     | `GITLAB_URL`                        | `GITHUB_URL` for GitHub Enterprise; `GITHUB_API_URL` only when the API isn't at `<url>/api/v3`                            |
+| Issue reference | the URL, or `group/project#123`     | the URL, or `owner/repo#123`                                                                                              |
+| Blockers        | "is blocked by" links (Premium)     | issue dependencies; where GitHub doesn't have them, no blockers are shown                                                 |
+
+On GitHub, pull requests are never listed or opened, archived repositories and ones without issues are left out, repositories are sorted by their last push, and the search looks through your 1,000 most recently pushed repositories.
+
+A session remembers which tracker its issue lives in; sessions from before GitHub support are GitLab ones. After switching an instance to the other tracker the earlier sessions still open and can be read, but publishing them is refused until `ISSUE_TRACKER` points back at their tracker.
 
 ## Install it (on the Mac with Hex)
 
@@ -30,20 +45,20 @@ npm install -g https://github.com/mitchelkuijpers/refinements/releases/download/
 refinements                                 # http://localhost:5180, opens the browser
 ```
 
-Needs Node 22.12+, [Hex](https://github.com/anomalyco/hex) in Applications (or its `hex` CLI on `PATH`, or `HEX_BIN`), and Claude credentials (`ANTHROPIC_API_KEY` or a Claude Code login). The home page shows whether Hex and GitLab are reachable. Each [release](https://github.com/mitchelkuijpers/refinements/releases) has its own install line; the same command updates.
+Needs Node 22.12+, [Hex](https://github.com/anomalyco/hex) in Applications (or its `hex` CLI on `PATH`, or `HEX_BIN`), and Claude credentials (`ANTHROPIC_API_KEY` or a Claude Code login). The home page shows whether Hex and the issue tracker are reachable. Each [release](https://github.com/mitchelkuijpers/refinements/releases) has its own install line; the same command updates.
 
-The first run creates `~/.config/refinements/.env` from `.env.example`: set `GITLAB_TOKEN` there and start it again. Sessions and project checkouts go to `~/.local/share/refinements`. `refinements --demo` runs it without GitLab or Claude (its sessions are kept apart), and `refinements --help` lists the options.
+The first run creates `~/.config/refinements/.env` from `.env.example`: set `GITLAB_TOKEN` or `GITHUB_TOKEN` there and start it again. Sessions and project checkouts go to `~/.local/share/refinements`. `refinements --demo` runs it without an issue tracker or Claude (its sessions are kept apart), and `refinements --help` lists the options.
 
 ## Develop it
 
 ```sh
 mise install           # Node 26, pnpm and hk, from mise.toml
 mise run setup         # packages, Playwright's Chromium, .env from the example, git hooks
-                       # then set GITLAB_TOKEN (scope: api) in .env
+                       # then set GITLAB_TOKEN (scope: api) or GITHUB_TOKEN in .env
 mise run dev           # http://localhost:5180
 ```
 
-`mise run demo` starts it without GitLab or Claude.
+`mise run demo` starts it without an issue tracker or Claude.
 
 The git hooks (hk, see `hk.pkl`) format staged files with dprint on commit, and run the typecheck, lint and format check on push. `mise run fix` formats everything.
 

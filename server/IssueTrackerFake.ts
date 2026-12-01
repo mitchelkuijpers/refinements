@@ -1,6 +1,9 @@
 import { Effect, Layer } from "effect"
-import { GitLabError } from "../src/domain/Api.ts"
-import { GitLab, LabelsConfig, parseIssueRef } from "./GitLab.ts"
+import { IssueTrackerError } from "../src/domain/Api.ts"
+import { type Provider, providerName } from "../src/domain/Provider.ts"
+import * as GitHub from "./GitHub.ts"
+import * as GitLab from "./GitLab.ts"
+import { IssueTracker, LabelsConfig, ProviderConfig } from "./IssueTracker.ts"
 
 interface FakeIssue {
   iid: number
@@ -19,7 +22,8 @@ interface FakeProject {
   readonly issues: Array<FakeIssue>
 }
 
-const seed = (toRefine: string): Array<FakeProject> => {
+const seed = (provider: Provider, toRefine: string): Array<FakeProject> => {
+  const path = (group: string, name: string) => (provider === "github" ? `avisi/${name}` : `avisi/${group}/${name}`)
   const issue = (iid: number, title: string, description: string, extra: Partial<FakeIssue> = {}): FakeIssue => ({
     iid,
     title,
@@ -34,7 +38,7 @@ const seed = (toRefine: string): Array<FakeProject> => {
     {
       id: 1,
       name: "customer-portal",
-      path: "avisi/solutions/customer-portal",
+      path: path("solutions", "customer-portal"),
       issues: [
         issue(22, "Jira credentials per customer", "Store a Jira API token per customer.", { labels: ["backend"] }),
         issue(29, "Export the transcript", "Teams want to download the transcript of a refinement as Markdown."),
@@ -60,7 +64,7 @@ const seed = (toRefine: string): Array<FakeProject> => {
     {
       id: 2,
       name: "refinements",
-      path: "avisi/tools/refinements",
+      path: path("tools", "refinements"),
       issues: [
         issue(12, "Let the team re-record or edit a transcribed answer", "Sometimes Hex mishears a word."),
         issue(14, "Show the issue's images", "Screenshots in the description are not shown."),
@@ -70,43 +74,50 @@ const seed = (toRefine: string): Array<FakeProject> => {
     {
       id: 3,
       name: "billing-api",
-      path: "avisi/solutions/billing-api",
+      path: path("solutions", "billing-api"),
       issues: [issue(7, "Invoice in English", "Customers abroad want English invoices.")]
     },
-    { id: 4, name: "design-system", path: "avisi/frontend/design-system", issues: [] }
+    { id: 4, name: "design-system", path: path("frontend", "design-system"), issues: [] }
   ]
 }
 
-const webUrl = (project: FakeProject, iid: number) => `https://gitlab.example/${project.path}/-/issues/${iid}`
-
 export const layer = Layer.effect(
-  GitLab,
+  IssueTracker,
   Effect.gen(function*() {
+    const provider = yield* ProviderConfig
     const labels = yield* LabelsConfig
-    const projects = seed(labels.toRefine)
+    const projects = seed(provider, labels.toRefine)
+    const name = providerName(provider)
+    const parseIssueRef = provider === "github" ? GitHub.parseIssueRef : GitLab.parseIssueRef
+    const webUrl = (project: FakeProject, iid: number) =>
+      provider === "github"
+        ? `https://github.example/${project.path}/issues/${iid}`
+        : `https://gitlab.example/${project.path}/-/issues/${iid}`
     const waiting = (issue: FakeIssue) => issue.state === "opened" && issue.labels.includes(labels.toRefine)
 
     const findProject = (projectPath: string) => {
       const project = projects.find((p) => p.path === projectPath)
       return project
         ? Effect.succeed(project)
-        : Effect.fail(new GitLabError({ message: `GitLab answered 404: no project ${projectPath}` }))
+        : Effect.fail(new IssueTrackerError({ message: `${name} answered 404: no project ${projectPath}` }))
     }
     const findIssue = (projectPath: string, iid: number) =>
       Effect.flatMap(findProject(projectPath), (project) => {
         const issue = project.issues.find((i) => i.iid === iid)
         return issue
           ? Effect.succeed({ project, issue })
-          : Effect.fail(new GitLabError({ message: `GitLab answered 404: issue ${iid} not found` }))
+          : Effect.fail(new IssueTrackerError({ message: `${name} answered 404: issue ${iid} not found` }))
       })
 
-    return GitLab.of({
+    return IssueTracker.of({
+      provider,
       configured: true,
       labels,
       fetchIssue: (reference) =>
         parseIssueRef(reference).pipe(
           Effect.flatMap(({ iid, projectPath }) => findIssue(projectPath, iid)),
           Effect.map(({ issue, project }) => ({
+            provider,
             webUrl: webUrl(project, issue.iid),
             projectPath: project.path,
             iid: issue.iid,

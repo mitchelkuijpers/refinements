@@ -1,4 +1,5 @@
 import type { Project } from "#domain/Project"
+import { tokenSetting } from "#domain/Provider"
 import { ApiError, Session, SessionsTag, type SessionSummary } from "#domain/Session"
 import { GetConfig } from "#queries/GetConfig"
 import { ListProjects } from "#queries/ListProjects"
@@ -108,24 +109,25 @@ export const HomePageNoDeps = Html.component({
       ? h.queries.sessions.value.filter((s) => s.publishedAt === null).slice(0, 3)
       : []
     const creating = h.isRunning(CreateSession)
+    const noun = config?.provider === "github" ? "repositories" : "projects"
     return h.div.class("pick").children(
       h.p.class("pick-step").children("Which repository?"),
       h.h1.class("pick-heading").children("What are we refining today?"),
-      config !== null && !config.gitlabConfigured &&
-        h.p.class("banner error").children("Set GITLAB_TOKEN in .env to see your projects."),
+      config !== null && !config.trackerConfigured &&
+        h.p.class("banner error").children(`Set ${tokenSetting(config.provider)} in .env to see your ${noun}.`),
       h.input.class("pick-search").attrs({
         type: "search",
-        placeholder: "Search projects…",
+        placeholder: `Search ${noun}…`,
         autocomplete: "off",
         spellcheck: "false",
-        "aria-label": "Search projects"
+        "aria-label": `Search ${noun}`
       }).value(model.search).on("input", ({ value }) => HomePageMessage.UpdatedSearch({ value })),
       AsyncResult.match(projects, {
-        onInitial: () => h.p.class("pick-empty").children(h.span.class("spinner"), "Loading projects…"),
+        onInitial: () => h.p.class("pick-empty").children(h.span.class("spinner"), `Loading ${noun}…`),
         onFailure: ({ cause }) => h.p.class("pick-empty error").children(failureMessage(cause)),
         onSuccess: ({ value }) =>
           value.length === 0
-            ? h.p.class("pick-empty").children("No projects found.")
+            ? h.p.class("pick-empty").children(`No ${noun} found.`)
             : h.ul.class("pick-list").children(value.map((p) => ProjectRow(h, p)))
       }),
       unfinished.length > 0 && Unfinished(h, unfinished),
@@ -135,7 +137,7 @@ export const HomePageNoDeps = Html.component({
           placeholder: "or paste an issue link",
           autocomplete: "off",
           spellcheck: "false",
-          "aria-label": "GitLab issue link"
+          "aria-label": "Issue link"
         }).value(model.issue).on("input", ({ value }) => HomePageMessage.UpdatedIssue({ value })),
         model.issue.trim() !== "" &&
           h.button.class("button primary").attr("type", "submit").disabled(creating).children(
