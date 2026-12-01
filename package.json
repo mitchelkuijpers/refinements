@@ -23,7 +23,9 @@
     "prepack": "pnpm build",
     "typecheck": "effect-tsgo tsc --noEmit",
     "verify:explanations": "node scripts/verify-explanations.ts",
-    "lint": "effect-tsgo oxlint --type-aware --deny-warnings"
+    "lint": "effect-tsgo oxlint --type-aware --deny-warnings",
+    "format": "dprint fmt",
+    "format:check": "dprint check"
   },
   "imports": {
     "#domain/*": "./src/domain/*.ts",
@@ -39,6 +41,7 @@
     "@effect/tsgo": "0.74.1",
     "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@6679263",
     "@types/node": "^25.0.0",
+    "dprint": "0.65.0",
     "effect": "^4.1.7",
     "oxlint": "1.95.0",
     "oxlint-tsgolint": "7.0.2009",

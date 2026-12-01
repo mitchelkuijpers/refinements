@@ -1,0 +1,43 @@
+amends "hk:/Config.pkl"
+
+local format = new Step {
+  glob = List("**/*.ts", "**/*.tsx", "**/*.js", "**/*.jsx", "**/*.json", "**/*.md")
+  check = "pnpm exec dprint check --allow-no-files {{files}}"
+  fix = "pnpm exec dprint fmt --allow-no-files {{files}}"
+}
+
+local typecheck = new Step {
+  check = "pnpm typecheck"
+}
+
+local lint = new Step {
+  check = "pnpm lint"
+}
+
+local everything = new Mapping<String, Step> {
+  ["format"] = format
+  ["typecheck"] = typecheck
+  ["lint"] = lint
+}
+
+hooks {
+  ["pre-commit"] {
+    fix = true
+    stash = "git"
+    steps {
+      ["format"] = format
+    }
+  }
+  ["pre-push"] {
+    steps = everything
+  }
+  ["check"] {
+    steps = everything
+  }
+  ["fix"] {
+    fix = true
+    steps {
+      ["format"] = format
+    }
+  }
+}
