@@ -2,12 +2,17 @@ import { type Capture, recordsByItself, transcriberName, turnsOf } from "#domain
 import { providerName } from "#domain/Provider"
 import {
   ApiError,
+  type CommentSource,
   type Config,
+  type Decision,
+  decisionsOf,
+  DecisionStatus,
   Draft,
   isBusy,
   Language,
   type Question,
   reference,
+  replacementOf,
   type Segment,
   type Session,
   SessionsTag
@@ -46,7 +51,8 @@ export const ApiAction = UiSchema.TaggedEnum({
   ChangeLanguage: { language: Language },
   Publish: {},
   CancelCapture: {},
-  AddNote: { text: Schema.String, questionId: Schema.NullOr(Schema.String) }
+  AddNote: { text: Schema.String, questionId: Schema.NullOr(Schema.String) },
+  UpdateDecision: { decisionId: Schema.String, text: Schema.String, status: DecisionStatus }
 })
 export type ApiAction = typeof ApiAction.Type
 
@@ -86,7 +92,12 @@ export const SessionPageMessage = UiSchema.TaggedEnum({
   FailedRunAction: { message: Schema.String },
   ClickedDismissError: {},
   PressedSpace: {},
-  ToggledExplanation: {}
+  ToggledExplanation: {},
+  ClickedDecisionStatus: { decisionId: Schema.String, status: DecisionStatus },
+  ClickedEditDecision: { decisionId: Schema.String, text: Schema.String },
+  UpdatedDecisionText: { text: Schema.String },
+  SubmittedDecision: {},
+  ClickedCancelDecision: {}
 })
 
 export class StartRecording extends Command.Service<StartRecording>()("session/StartRecording", {
@@ -190,6 +201,8 @@ export class RunAction extends Command.Service<RunAction>()("session/RunAction",
           return api.cancelCapture(id)
         case "AddNote":
           return api.addNote(id, action.text, action.questionId)
+        case "UpdateDecision":
+          return api.updateDecision(id, action.decisionId, { text: action.text, status: action.status })
       }
     }
     return ({ action, id }) =>
@@ -217,6 +230,7 @@ const SessionPageModel = Schema.Struct({
   confirmPublish: Schema.Boolean,
   issueOpen: Schema.Boolean,
   explanationClosed: Schema.NullOr(Schema.String),
+  editingDecision: Schema.NullOr(Schema.Struct({ id: Schema.String, text: Schema.String })),
   error: Schema.NullOr(Schema.String)
 })
 type Model = typeof SessionPageModel.Type
@@ -331,6 +345,7 @@ const SessionView = SessionPageDef.fragment((h, model: Model, session: Session) 
     h.div.class("session-grid").children(
       h.aside.class("context-column").children(
         IssuePanel(h, session, model.issueOpen),
+        DecisionsPanel(h, model, session),
         TranscriptPanel(h, session)
       ),
       h.main.class("stage-column").children(
@@ -383,6 +398,7 @@ const IssuePanel = SessionPageDef.fragment((h, session: Session, open: boolean) 
           session.issue.comments.map((comment, index) =>
             h.div.key(String(index)).class("comment").children(
               h.strong(comment.author),
+              comment.at !== undefined && h.span.class("muted small").children(` · ${shortDate(comment.at)}`),
               Markdown(h, comment.body)
             )
           )
@@ -390,6 +406,94 @@ const IssuePanel = SessionPageDef.fragment((h, session: Session, open: boolean) 
     )
   )
 )
+
+const shortDate = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" })
+
+const CommentLink = SessionPageDef.fragment((h, comment: CommentSource) => {
+  const label = comment.at === null ? comment.author : `${comment.author}, ${shortDate(comment.at)}`
+  return comment.url === null
+    ? h.span.children(label)
+    : h.a.attrs({ href: comment.url, target: "_blank", rel: "noreferrer" }).children(label)
+})
+
+const DecisionsPanel = SessionPageDef.fragment((h, model: Model, session: Session) => {
+  const decisions = decisionsOf(session)
+  const proposed = decisions.filter((d) => d.status === "proposed").length
+  const standing = decisions.filter((d) => d.status === "accepted" && replacementOf(session, d) === undefined).length
+  return h.section.class("panel decisions-panel open").children(
+    h.div.class("panel-head static").children(
+      h.span.class("panel-title").children("Decisions"),
+      h.span.class("muted small").children(proposed > 0 ? `${proposed} to confirm` : `${standing} decided`)
+    ),
+    decisions.length === 0
+      ? h.p.class("muted small panel-body").children(
+        "What you decide, and what earlier comments already settled, collects here while Claude grills you."
+      )
+      : h.ol.class("decision-list panel-body").children(decisions.map((d) => DecisionItem(h, model, session, d))),
+    proposed > 0 &&
+      h.p.class("muted small panel-body").children("Points from comments are only published once you confirm them.")
+  )
+})
+
+const DecisionItem = SessionPageDef.fragment((h, model: Model, session: Session, decision: Decision) => {
+  const replacement = replacementOf(session, decision)
+  const editing = model.editingDecision?.id === decision.id ? model.editingDecision : null
+  const question = decision.questionId === null
+    ? undefined
+    : session.questions.find((q) => q.id === decision.questionId)
+  const setStatus = (status: DecisionStatus, label: string) =>
+    h.button.class("link small").attr("type", "button")
+      .on("click", SessionPageMessage.ClickedDecisionStatus({ decisionId: decision.id, status })).children(label)
+  const edit = h.button.class("link small").attr("type", "button")
+    .on("click", SessionPageMessage.ClickedEditDecision({ decisionId: decision.id, text: decision.text })).children(
+      "Edit"
+    )
+  return h.li.key(decision.id).class("decision", replacement ? "replaced" : decision.status).children(
+    editing !== null
+      ? h.form.class("note-composer").on("submit", SessionPageMessage.SubmittedDecision()).children(
+        h.textarea.attrs({ rows: "2", "aria-label": "Decision" }).value(editing.text)
+          .on("input", ({ value }) => SessionPageMessage.UpdatedDecisionText({ text: value }))
+          .on(
+            "keydown",
+            ({ ctrl, key, meta }) =>
+              (ctrl || meta) && key === "Enter" ? SessionPageMessage.SubmittedDecision() : undefined,
+            {
+              preventDefault: true
+            }
+          ),
+        h.div.class("note-actions").children(
+          h.button.class("button small").attr("type", "button").on("click", SessionPageMessage.ClickedCancelDecision())
+            .children("Cancel"),
+          h.button.class("button small primary").attr("type", "submit").disabled(editing.text.trim() === "").children(
+            "Save"
+          )
+        )
+      )
+      : h.p.class("decision-text").children(decision.text),
+    h.div.class("decision-meta").children(
+      decision.fromComment !== null
+        ? h.span.children("From ", CommentLink(h, decision.fromComment))
+        : question !== undefined
+        ? h.span.attr("title", question.text).children("From an answer")
+        : h.span.children("Decided in the room"),
+      decision.status === "proposed" && h.span.class("pill pill-mid").children("Proposed"),
+      decision.status === "rejected" && h.span.class("pill").children("Rejected"),
+      replacement !== undefined && h.span.class("pill").children("Replaced")
+    ),
+    decision.differsFrom !== null &&
+      h.p.class("decision-differs").children(
+        "Differs from ",
+        CommentLink(h, decision.differsFrom.comment),
+        decision.differsFrom.note === "" ? "" : `: ${decision.differsFrom.note}`
+      ),
+    editing === null &&
+      h.div.class("decision-actions").children(
+        decision.status === "proposed" && [setStatus("accepted", "Confirm"), setStatus("rejected", "Reject"), edit],
+        decision.status === "accepted" && replacement === undefined && [edit, setStatus("rejected", "Remove")],
+        decision.status === "rejected" && setStatus("accepted", "Restore")
+      )
+  )
+})
 
 const TranscriptPanel = SessionPageDef.fragment((h, session: Session) =>
   h.section.class("panel transcript-panel open").children(
@@ -745,7 +849,7 @@ const DraftSection = SessionPageDef.fragment((h, model: Model, session: Session,
         h.span.class("published-check").attr("aria-hidden", "true").children("✓"),
         h.h2.class("published-title").children(`#${session.issue.iid} is refined`),
         h.p.class("published-sub").children(
-          `Updated in ${providerName(session.issue.provider)}, with the transcript as a comment.`
+          `Updated in ${providerName(session.issue.provider)}, with the decisions and transcript as a comment.`
         ),
         h.a.class("button primary large").attr(
           "href",
@@ -809,7 +913,7 @@ const DraftSection = SessionPageDef.fragment((h, model: Model, session: Session,
               )
         ),
         h.p.class("muted small").children(
-          "Publishing replaces the issue's title and description, adds the full transcript as a comment and moves it to ready-for-development."
+          "Publishing replaces the issue's title and description, adds the decisions and the full transcript as a comment and moves it to ready-for-development."
         )
       )
   )
@@ -859,6 +963,7 @@ export const SessionPageNoDeps = SessionPageDef.make({
     confirmPublish: false,
     issueOpen: false,
     explanationClosed: null,
+    editingDecision: null,
     error: null
   }),
   update: {
@@ -921,12 +1026,40 @@ export const SessionPageNoDeps = SessionPageDef.make({
       if (id === undefined) return $.model
       return $.evolve({ explanationClosed: (closed) => (closed === id ? null : id) })
     },
+    ClickedDecisionStatus: ($, { decisionId, status }) => {
+      const session = sessionOf($)
+      const decision = session === null ? undefined : decisionsOf(session).find((d) => d.id === decisionId)
+      if (decision === undefined) return $.model
+      return $.run(run($.props.id, ApiAction.UpdateDecision({ decisionId, text: decision.text, status })))
+    },
+    ClickedEditDecision: ($, { decisionId, text }) => $.evolve({ editingDecision: { id: decisionId, text } }),
+    UpdatedDecisionText: ($, { text }) =>
+      $.evolve({ editingDecision: (e) => (e === null ? null : { id: e.id, text }) }),
+    SubmittedDecision: ($) => {
+      const editing = $.model.editingDecision
+      const session = sessionOf($)
+      const decision = editing === null || session === null
+        ? undefined
+        : decisionsOf(session).find((d) => d.id === editing.id)
+      if (editing === null || decision === undefined || editing.text.trim() === "") return $.model
+      return $.evolve({ editingDecision: null }).run(
+        run(
+          $.props.id,
+          ApiAction.UpdateDecision({ decisionId: decision.id, text: editing.text.trim(), status: decision.status })
+        )
+      )
+    },
+    ClickedCancelDecision: ($) => $.evolve({ editingDecision: null }),
     SucceededRunAction: ($) => $.model,
     FailedRunAction: ($, { message }) => $.evolve({ error: message }),
     ClickedDismissError: ($) => $.evolve({ error: null }),
     PressedSpace: ($) => {
       const session = sessionOf($)
-      if (session === null || $.model.composing !== null || $.model.editing !== null) return $.model
+      if (
+        session === null || $.model.composing !== null || $.model.editing !== null || $.model.editingDecision !== null
+      ) {
+        return $.model
+      }
       if ($.model.recording !== null) return $.combine(stopRecording)
       const firstOpen = session.questions.find((q) => q.status === "open")
       return $.combine(record(firstOpen?.id ?? DISCUSSION))
@@ -947,7 +1080,7 @@ export const SessionPageNoDeps = SessionPageDef.make({
       })).pipe(
         Stream.map(({ elapsedMs, level }) => SessionPageMessage.MeasuredLevel({ elapsedMs, level }))
       )),
-    model.composing === null && model.editing === null &&
+    model.composing === null && model.editing === null && model.editingDecision === null &&
     HtmlSubscriptionKeys
   ],
   head: ({ props, queries }) => [

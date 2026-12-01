@@ -3,9 +3,18 @@ import { Config, Context, Effect, Layer, Path, Schema, Stream } from "effect"
 import { ClaudeError } from "../src/domain/Api.ts"
 import { Triage } from "../src/domain/Project.ts"
 import { type Provider, providerName } from "../src/domain/Provider.ts"
-import { CodeRef, Draft, type Issue, type Language, type Session } from "../src/domain/Session.ts"
+import {
+  CodeRef,
+  decisionsOf,
+  Draft,
+  type Issue,
+  type Language,
+  replacementOf,
+  type Session
+} from "../src/domain/Session.ts"
 import { DemoMode } from "./Demo.ts"
 import type { StoredSession } from "./SessionStore.ts"
+import { DECISIONS_MARKER } from "./TranscriptNote.ts"
 
 export const GrillOutput = Schema.Struct({
   questions: Schema.Array(Schema.Struct({
@@ -13,6 +22,14 @@ export const GrillOutput = Schema.Struct({
     why: Schema.String,
     codeRefs: Schema.Array(CodeRef),
     explanation: Schema.NullOr(Schema.String)
+  })),
+  decisions: Schema.Array(Schema.Struct({
+    decision: Schema.String,
+    question: Schema.NullOr(Schema.String),
+    comment: Schema.NullOr(Schema.Finite),
+    differsFromComment: Schema.NullOr(Schema.Finite),
+    differsNote: Schema.NullOr(Schema.String),
+    replaces: Schema.NullOr(Schema.String)
   })),
   readiness: Schema.Finite,
   readinessNote: Schema.String
@@ -47,7 +64,7 @@ const languageName = (language: Language) => (language === "nl" ? "Dutch" : "Eng
 const GRILL_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["questions", "readiness", "readinessNote"],
+  required: ["questions", "decisions", "readiness", "readinessNote"],
   properties: {
     questions: {
       type: "array",
@@ -83,6 +100,35 @@ const GRILL_SCHEMA = {
             type: ["string", "null"],
             description:
               "Optional HTML fragment that makes the question easier to discuss, or null. See the system prompt for when and how."
+          }
+        }
+      }
+    },
+    decisions: {
+      type: "array",
+      description: "Decisions that are new since your last answer. Empty when nothing new was decided.",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["decision", "question", "comment", "differsFromComment", "differsNote", "replaces"],
+        properties: {
+          decision: { type: "string", description: "One sentence, stated as a fact: what was decided." },
+          question: { type: ["string", "null"], description: "The id of the question this answers (q:…), or null." },
+          comment: {
+            type: ["integer", "null"],
+            description: "The number of the issue comment this comes from (c1 is 1), or null when the team decided it."
+          },
+          differsFromComment: {
+            type: ["integer", "null"],
+            description: "The number of an issue comment this decision goes against, or null."
+          },
+          differsNote: {
+            type: ["string", "null"],
+            description: "One sentence on how the decision differs from that comment, or null."
+          },
+          replaces: {
+            type: ["string", "null"],
+            description: "The id of an earlier decision (d:…) this one overrides, or null."
           }
         }
       }
@@ -165,14 +211,32 @@ marked. Most questions need none; then use null. Rules for the fragment:
   Leave out colours and fonts; they are set for you.
 - No other scripts, no images, no links, no network requests.
 
-Write every question, reason, note and explanation in ${languageName(language)}.
+Keep a decision log as you go. In "decisions", return what was decided
+since your last answer, one sentence each, stated as a fact ("Paid orders
+are refunded in full via Mollie."). Only record what the team actually
+settled, never your own suggestions or what is still open. Link a decision
+to the question it answers. When it overrides an earlier decision, put that
+decision's id in "replaces" instead of repeating the old one.
+
+The comments on the issue often come from people outside the room:
+colleagues, support, finance, the customer. Read them for decisions,
+constraints and facts the ticket depends on, and return each one as a
+decision with its comment number; the team confirms or rejects it. When the
+team decides something that goes against a comment, set
+"differsFromComment" and say how in "differsNote". Don't return a comment
+again once it is in the decision log. A comment that contains
+${DECISIONS_MARKER} is an earlier refinement of this issue: its
+decisions stand unless the team changes them, so don't ask about them again.
+
+Write every question, reason, note, decision and explanation in ${languageName(language)}.
 `.trim()
 
 const issueContext = (session: Session) => {
   const { issue } = session
   const comments = issue.comments.length === 0
     ? "(none)"
-    : issue.comments.map((c) => `- ${c.author}: ${c.body}`).join("\n")
+    : issue.comments.map((c, i) => `### c${i + 1} · ${c.author}${c.at ? ` · ${c.at.slice(0, 10)}` : ""}\n${c.body}`)
+      .join("\n\n")
   return [
     `# Issue ${issue.projectPath}#${issue.iid}: ${issue.title}`,
     issue.labels.length > 0 ? `Labels: ${issue.labels.join(", ")}` : "",
@@ -189,7 +253,7 @@ const segmentText = (session: Session, from: number) => {
   const lines = session.transcript.slice(from).map((segment) => {
     if (segment.kind === "answer" && segment.questionId) {
       const question = session.questions.find((q) => q.id === segment.questionId)
-      return `Answer to "${question?.text ?? segment.questionId}":\n${segment.text}`
+      return `Answer to q:${segment.questionId} "${question?.text ?? ""}":\n${segment.text}`
     }
     return `Discussion:\n${segment.text}`
   })
@@ -203,25 +267,48 @@ const skipped = (session: Session) => {
     : `\n\nThe team chose to skip these questions; don't ask them again:\n${list.join("\n")}`
 }
 
+const decisionLog = (session: Session) => {
+  const decisions = decisionsOf(session)
+  const live = decisions.filter((d) => d.status !== "rejected" && replacementOf(session, d) === undefined)
+  const rejected = decisions.filter((d) => d.status === "rejected")
+  const lines = live.map((d) =>
+    `- d:${d.id}${d.status === "proposed" ? " (proposed, not confirmed yet)" : ""}: ${d.text}`
+  )
+  const log = lines.length === 0 ? "(nothing decided yet)" : lines.join("\n")
+  const rejectedLog = rejected.length === 0
+    ? ""
+    : `\n\nThe team rejected these; don't record them again:\n${rejected.map((d) => `- ${d.text}`).join("\n")}`
+  return `\n\n## Decision log\n${log}${rejectedLog}`
+}
+
 const firstPrompt = (session: Session) =>
   `${issueContext(session)}
 
 ## What the team said so far
-${segmentText(session, 0)}${skipped(session)}
+${segmentText(session, 0)}${skipped(session)}${decisionLog(session)}
 
 Explore the code base as far as you need, then give your first round of questions.`
 
 const nextPrompt = (session: StoredSession) =>
   `## New since your last questions
-${segmentText(session, session.agentCursor ?? 0)}${skipped(session)}
+${segmentText(session, session.agentCursor ?? 0)}${skipped(session)}${decisionLog(session)}
 
 Check the code again where the answers raise something new, then give your next round of questions.`
+
+const confirmedDecisions = (session: Session) => {
+  const live = decisionsOf(session).filter((d) => d.status === "accepted" && replacementOf(session, d) === undefined)
+  return live.length === 0
+    ? ""
+    : `\n\n## Decisions the team confirmed\nThe ticket must follow these; they win over anything else in the transcript.\n${
+      live.map((d) => `- ${d.text}`).join("\n")
+    }`
+}
 
 const draftPrompt = (session: Session) =>
   `${issueContext(session)}
 
 ## Full refinement transcript
-${segmentText(session, 0)}
+${segmentText(session, 0)}${confirmedDecisions(session)}
 
 Now write the refined issue in ${languageName(session.language)}, in ${providerName(session.issue.provider)}
 Flavored Markdown, for the developer who will build it. Keep the original

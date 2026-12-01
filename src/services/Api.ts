@@ -1,6 +1,13 @@
 import { RefinementsApi, ServerError } from "#domain/Api"
 import type { Backlog, Project, Triage } from "#domain/Project"
-import { ApiError, type Config, type Language, type Session, type SessionSummary } from "#domain/Session"
+import {
+  ApiError,
+  type Config,
+  type DecisionStatus,
+  type Language,
+  type Session,
+  type SessionSummary
+} from "#domain/Session"
 import { Context, Effect, Layer, Schema } from "effect"
 import { HttpApiClient } from "effect/http-api"
 
@@ -26,6 +33,11 @@ export class Api extends Context.Service<Api, {
   draft(id: string): Effect.Effect<Session, ApiError>
   saveDraft(id: string, draft: { title: string; description: string }): Effect.Effect<Session, ApiError>
   skipQuestion(id: string, questionId: string): Effect.Effect<Session, ApiError>
+  updateDecision(
+    id: string,
+    decisionId: string,
+    change: { text: string; status: DecisionStatus }
+  ): Effect.Effect<Session, ApiError>
   setLanguage(id: string, language: Language): Effect.Effect<Session, ApiError>
   publish(id: string): Effect.Effect<Session, ApiError>
 }>()("refinements/Api") {
@@ -74,6 +86,7 @@ export class Api extends Context.Service<Api, {
         draft: (id) => call(sessions.draft(params(id))),
         saveDraft: (id, payload) => call(sessions.saveDraft({ ...params(id), payload })),
         skipQuestion: (id, question) => call(sessions.skip({ params: { id, question } })),
+        updateDecision: (id, decision, payload) => call(sessions.decision({ params: { id, decision }, payload })),
         setLanguage: (id, language) => call(sessions.language({ ...params(id), payload: { language } })),
         publish: (id) => call(sessions.publish(params(id)))
       })

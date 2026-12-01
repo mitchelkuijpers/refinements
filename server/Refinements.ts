@@ -11,14 +11,18 @@ import { turnsToText } from "../src/domain/Capture.ts"
 import type { Backlog, Project, Triage } from "../src/domain/Project.ts"
 import { providerName } from "../src/domain/Provider.ts"
 import {
+  type CommentSource,
   type Config as AppConfig,
+  type Decision,
+  decisionsOf,
+  type DecisionStatus,
   type Draft,
   type Language,
   type Question,
   reference,
   type Segment
 } from "../src/domain/Session.ts"
-import { Claude } from "./Claude.ts"
+import { Claude, type GrillOutput } from "./Claude.ts"
 import { IssueTracker } from "./IssueTracker.ts"
 import { SessionStore, type StoredSession } from "./SessionStore.ts"
 import { Transcriber } from "./Transcriber.ts"
@@ -54,6 +58,11 @@ export class Refinements extends Context.Service<Refinements, {
   readonly startAgent: (id: string, kind: "grilling" | "drafting") => Effect.Effect<StoredSession, SessionNotFound>
   readonly saveDraft: (id: string, draft: Draft) => Effect.Effect<StoredSession, SessionNotFound>
   readonly skip: (id: string, questionId: string) => Effect.Effect<StoredSession, SessionNotFound>
+  readonly updateDecision: (
+    id: string,
+    decisionId: string,
+    change: { text: string; status: DecisionStatus }
+  ) => Effect.Effect<StoredSession, SessionNotFound | BadRequest>
   readonly setLanguage: (id: string, language: Language) => Effect.Effect<StoredSession, SessionNotFound>
   readonly publish: (id: string) => Effect.Effect<StoredSession, SessionNotFound | BadRequest | IssueTrackerError>
 }>()("refinements/Refinements") {
@@ -119,6 +128,38 @@ export class Refinements extends Context.Service<Refinements, {
           agent: { ...session.agent, activity: [...session.agent.activity, line].slice(-8) }
         })).pipe(Effect.ignore)
 
+      const withNewDecisions = (s: StoredSession, found: GrillOutput["decisions"]) =>
+        Effect.gen(function*() {
+          const bare = (ref: string | null, prefix: string) =>
+            ref === null ? null : ref.trim().replace(new RegExp(`^${prefix}:`), "")
+          const comment = (n: number | null): CommentSource | null => {
+            const c = n === null ? undefined : s.issue.comments[n - 1]
+            return c ? { author: c.author, at: c.at ?? null, url: c.url ?? null } : null
+          }
+          let decisions = [...decisionsOf(s)]
+          for (const d of found) {
+            if (d.decision.trim() === "") continue
+            const questionId = bare(d.question, "q")
+            const fromComment = comment(d.comment)
+            const differs = comment(d.differsFromComment)
+            const decision: Decision = {
+              id: yield* store.newId,
+              text: d.decision.trim(),
+              questionId: s.questions.some((q) => q.id === questionId) ? questionId : null,
+              fromComment,
+              differsFrom: differs ? { comment: differs, note: d.differsNote?.trim() ?? "" } : null,
+              replacedBy: null,
+              status: fromComment ? "proposed" : "accepted"
+            }
+            const replaces = bare(d.replaces, "d")
+            decisions = [
+              ...decisions.map((old) => (old.id === replaces ? { ...old, replacedBy: decision.id } : old)),
+              decision
+            ]
+          }
+          return decisions
+        })
+
       const grill = (id: string) =>
         Effect.gen(function*() {
           const current = yield* store.load(id)
@@ -140,6 +181,7 @@ export class Refinements extends Context.Service<Refinements, {
               return {
                 ...s,
                 questions: [...s.questions, ...questions],
+                decisions: yield* withNewDecisions(s, output.decisions),
                 agentSessionId,
                 agentCursor: cursor,
                 agent: {
@@ -281,6 +323,7 @@ export class Refinements extends Context.Service<Refinements, {
             language: input.language,
             transcript: [],
             questions: [],
+            decisions: [],
             agent: { status: "idle", activity: [], error: null, readiness: 0, readinessNote: "" },
             draft: null,
             publishedAt: null
@@ -375,6 +418,18 @@ export class Refinements extends Context.Service<Refinements, {
                 q.id === questionId && q.status === "open" ? { ...q, status: "skipped" as const } : q
               )
             }).pipe(Effect.flatMap((session) => startNextRoundOnceAllAnswered(session, questionId))),
+
+        updateDecision: Effect.fn("Refinements.updateDecision")(function*(id, decisionId, { status, text }) {
+          if (text.trim() === "") return yield* new BadRequest({ message: "A decision needs some text." })
+          const session = yield* store.load(id)
+          if (!decisionsOf(session).some((d) => d.id === decisionId)) {
+            return yield* new BadRequest({ message: "That decision doesn't exist." })
+          }
+          return yield* store.update(id, (s) => ({
+            ...s,
+            decisions: decisionsOf(s).map((d) => (d.id === decisionId ? { ...d, text: text.trim(), status } : d))
+          }))
+        }),
 
         setLanguage: (id, language) => store.update(id, (s) => ({ ...s, language })),
 

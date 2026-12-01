@@ -28,7 +28,13 @@ const GitLabIssue = Schema.Struct({
   author: Author
 })
 
-const GitLabNote = Schema.Struct({ body: Schema.String, system: Schema.Boolean, author: Author })
+const GitLabNote = Schema.Struct({
+  id: Schema.Int,
+  body: Schema.String,
+  system: Schema.Boolean,
+  created_at: Schema.String,
+  author: Author
+})
 
 const GitLabProject = Schema.Struct({
   id: Schema.Int,
@@ -129,7 +135,12 @@ export const layer = Layer.effect(
           description: issue.description ?? "",
           labels: issue.labels,
           author: issue.author.name,
-          comments: notes.filter((n) => !n.system).map((n) => ({ author: n.author.name, body: n.body }))
+          comments: notes.filter((n) => !n.system).map((n) => ({
+            author: n.author.name,
+            body: n.body,
+            at: n.created_at,
+            url: `${issue.web_url}#note_${n.id}`
+          }))
         }
       }),
       updateIssue: (projectPath, iid, draft) =>

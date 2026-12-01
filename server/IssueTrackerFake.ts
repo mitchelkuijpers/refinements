@@ -11,7 +11,7 @@ interface FakeIssue {
   description: string
   labels: Array<string>
   state: "opened" | "closed"
-  notes: Array<{ body: string; author: string }>
+  notes: Array<{ id: number; body: string; author: string; at: string }>
   blockedBy: Array<number>
 }
 
@@ -51,7 +51,12 @@ const seed = (provider: Provider, toRefine: string): Array<FakeProject> => {
           "Team roles and rights",
           "Leads should be able to do more than members. Waiting for the customer to say which roles they have.",
           {
-            notes: [{ body: "Asked the customer which roles they use, no answer yet.", author: "Sanne" }]
+            notes: [{
+              id: 451,
+              body: "Asked the customer which roles they use, no answer yet.",
+              author: "Sanne",
+              at: "2026-11-12T09:30:00Z"
+            }]
           }
         ),
         issue(
@@ -66,7 +71,22 @@ const seed = (provider: Provider, toRefine: string): Array<FakeProject> => {
       name: "refinements",
       path: path("tools", "refinements"),
       issues: [
-        issue(12, "Let the team re-record or edit a transcribed answer", "Sometimes Hex mishears a word."),
+        issue(12, "Let the team re-record or edit a transcribed answer", "Sometimes Hex mishears a word.", {
+          notes: [
+            {
+              id: 121,
+              body: "Only the person who spoke should be able to change their answer.",
+              author: "Jeroen",
+              at: "2026-11-18T14:05:00Z"
+            },
+            {
+              id: 122,
+              body: "Whatever we do, keep the original transcript for the record.",
+              author: "Sanne",
+              at: "2026-11-20T10:12:00Z"
+            }
+          ]
+        }),
         issue(14, "Show the issue's images", "Screenshots in the description are not shown."),
         issue(15, "Search in sessions", "Find a session by issue title.")
       ]
@@ -125,7 +145,12 @@ export const layer = Layer.effect(
             description: issue.description,
             labels: [...issue.labels],
             author: "Mitchel",
-            comments: issue.notes.map((n) => ({ author: n.author, body: n.body }))
+            comments: issue.notes.map((n) => ({
+              author: n.author,
+              body: n.body,
+              at: n.at,
+              url: `${webUrl(project, issue.iid)}${provider === "github" ? "#issuecomment-" : "#note_"}${n.id}`
+            }))
           }))
         ),
       updateIssue: (projectPath, iid, draft) =>
@@ -136,7 +161,7 @@ export const layer = Layer.effect(
         }),
       addNote: (projectPath, iid, body) =>
         Effect.map(findIssue(projectPath, iid), ({ issue }) => {
-          issue.notes.push({ body, author: "Refinements" })
+          issue.notes.push({ id: 1000 + issue.notes.length, body, author: "Refinements", at: new Date().toISOString() })
         }),
       listProjects: (search) =>
         Effect.sync(() =>
