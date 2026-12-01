@@ -2,10 +2,6 @@ import { Effect, Layer } from "effect"
 import { GitLabError } from "../src/domain/Api.ts"
 import { GitLab, LabelsConfig, parseIssueRef } from "./GitLab.ts"
 
-// A small in-memory GitLab for DEMO=1: example projects, labelled issues,
-// blockers, notes and publishing, so the whole flow can be tried and checked
-// without a token. Changes last until the server restarts.
-
 interface FakeIssue {
   iid: number
   title: string
@@ -140,7 +136,6 @@ export const layer = Layer.effect(
               .map((b) => ({ reference: `${project.path}#${b.iid}`, title: b.title, webUrl: webUrl(project, b.iid) }))
           }))
         ),
-      // The fake projects have no code: let Claude read this app instead.
       checkoutProject: () => Effect.sync(() => process.cwd())
     })
   })

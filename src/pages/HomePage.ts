@@ -11,9 +11,6 @@ import { AsyncResult } from "effect/reactivity"
 import { failureMessage } from "../components/Bits.ts"
 import { AppRoute } from "../routes.ts"
 
-// Step one: which repository are we refining in? The team picks it once;
-// the backlog page and every session after it stay on it.
-
 const AppNavigation = Router.navigable(AppRoute)
 
 export const HomePageMessage = UiSchema.TaggedEnum({
@@ -24,7 +21,6 @@ export const HomePageMessage = UiSchema.TaggedEnum({
   FailedCreateSession: { message: Schema.String }
 })
 
-// The shortcut: paste an issue link and go straight to its session.
 export class CreateSession extends Command.Service<CreateSession>()("home/CreateSession", {
   args: { issue: Schema.String, repoPath: Schema.String },
   success: HomePageMessage,
@@ -55,7 +51,6 @@ const ProjectRow = <M>(h: Html.H<M>, project: Project) =>
     )
   )
 
-// Sessions not published yet, so nothing started is lost.
 const Unfinished = <M>(h: Html.H<M>, sessions: ReadonlyArray<SessionSummary>) =>
   h.section.class("pick-continue").children(
     h.span.class("pick-divider").children("Continue"),

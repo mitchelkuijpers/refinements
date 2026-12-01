@@ -29,8 +29,6 @@ import { explanationDocument } from "../../components/Explanation.ts"
 import { Inline, Markdown } from "../../components/Markdown.ts"
 import { AppRoute } from "../../routes.ts"
 
-// Where a recording or a typed note goes: the open discussion, or the answer
-// to one question.
 const DISCUSSION = "discussion"
 const questionIdOf = (target: string) => (target === DISCUSSION ? null : target)
 
@@ -79,10 +77,6 @@ export const SessionPageMessage = UiSchema.TaggedEnum({
   PressedSpace: {},
   ToggledExplanation: {}
 })
-
-// ---------------------------------------------------------------------------
-// Commands
-// ---------------------------------------------------------------------------
 
 export class StartRecording extends Command.Service<StartRecording>()("session/StartRecording", {
   success: SessionPageMessage
@@ -160,12 +154,7 @@ export class RunAction extends Command.Service<RunAction>()("session/RunAction",
   }))
 }
 
-// ---------------------------------------------------------------------------
-// Component
-// ---------------------------------------------------------------------------
-
 const SessionPageModel = Schema.Struct({
-    // "starting" while the browser asks for the microphone.
     recording: Schema.NullOr(Schema.Struct({ target: Schema.String, live: Schema.Boolean })),
     levels: Schema.Array(Schema.Finite),
     elapsedMs: Schema.Finite,
@@ -175,8 +164,6 @@ const SessionPageModel = Schema.Struct({
     editing: Schema.NullOr(Draft),
     confirmPublish: Schema.Boolean,
     issueOpen: Schema.Boolean,
-    // Claude's explanation is open next to the current question, unless the
-    // team closed it for that question.
     explanationClosed: Schema.NullOr(Schema.String),
     error: Schema.NullOr(Schema.String)
 })
@@ -195,7 +182,6 @@ const run = (id: string, action: ApiAction) => RunAction.make({ id, action })
 const sessionOf = ($: { readonly queries: { readonly session: AsyncResult.AsyncResult<Session, ApiError> } }) =>
   AsyncResult.isSuccess($.queries.session) ? $.queries.session.value : null
 
-// Untagged slices, so the button and the space bar can both run them.
 const startRecording = (target: string) =>
   SessionPageDef.update(($) =>
     $.model.recording !== null || $.model.transcribing !== null
@@ -353,8 +339,6 @@ const Waveform = SessionPageDef.fragment((h, levels: ReadonlyArray<number>) => {
   )
 })
 
-// The big button for open discussion, and the same controls inline on a
-// question card when the team answers it.
 const Recorder_ = SessionPageDef.fragment((h, model: Model, target: string, label: string, compact: boolean) => {
   const recording = model.recording?.target === target ? model.recording : null
   const transcribing = model.transcribing === target
@@ -467,7 +451,6 @@ const GrillPrompt = SessionPageDef.fragment((h, session: Session, openCount: num
 const editorLink = (session: Session, path: string, line: number | null) =>
   `vscode://file${session.repoPath.replace(/\/$/, "")}/${path}${line !== null ? `:${line}` : ""}`
 
-// The question the room is on: the first open one in the newest round.
 const currentQuestion = (session: Session) => {
   const rounds = [...new Set(session.questions.map((q) => q.round))].sort((a, b) => b - a)
   return rounds.flatMap((round) => session.questions.filter((q) => q.round === round))
@@ -605,7 +588,6 @@ const DraftEditor = SessionPageDef.fragment((h, draft: Draft) =>
     )
   ))
 
-// Space records or stops; E opens and closes the explanation.
 const HtmlSubscriptionKeys = HtmlSubscription.onDocument(
   "keydown",
   ({ alt, ctrl, defaultPrevented, editable, key, meta, repeat }) =>
@@ -618,7 +600,6 @@ const HtmlSubscriptionKeys = HtmlSubscription.onDocument(
       : undefined,
   { preventDefault: true }
 )
-
 
 export const SessionPageNoDeps = SessionPageDef.make({
   init: () => ({
@@ -681,12 +662,10 @@ export const SessionPageNoDeps = SessionPageDef.make({
     SucceededRunAction: ($) => $.model,
     FailedRunAction: ($, { message }) => $.evolve({ error: message }),
     ClickedDismissError: ($) => $.evolve({ error: null }),
-    // Space starts and stops the discussion recording, unless someone is typing.
     PressedSpace: ($) => {
       const session = sessionOf($)
       if (session === null || $.model.composing !== null || $.model.editing !== null) return $.model
       if ($.model.recording !== null) return $.combine(stopRecording)
-      // Space answers the first open question, or records discussion.
       const firstOpen = session.questions.find((q) => q.status === "open")
       return $.combine(startRecording(firstOpen?.id ?? DISCUSSION))
     }

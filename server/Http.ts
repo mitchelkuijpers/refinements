@@ -5,10 +5,6 @@ import { HttpApiBuilder } from "effect/http-api"
 import { RefinementsApi } from "../src/domain/Api.ts"
 import { Refinements } from "./Refinements.ts"
 
-// The JSON API from src/domain/Api.ts, implemented by the Refinements
-// service. Sessions go out encoded as `Session`, which leaves the agent's
-// bookkeeping (agentSessionId, agentCursor) on the server.
-
 const SystemLive = HttpApiBuilder.group(RefinementsApi, "system", (handlers) =>
   Effect.gen(function*() {
     const refinements = yield* Refinements
@@ -42,17 +38,12 @@ const SessionsLive = HttpApiBuilder.group(RefinementsApi, "sessions", (handlers)
       .handle("publish", ({ params }) => refinements.publish(params.id))
   }))
 
-// The API's routes, with everything they need except the HTTP server.
 export const ApiRoutes = HttpApiBuilder.layer(RefinementsApi).pipe(
   Layer.provide([SystemLive, SessionsLive]),
   Layer.provide(Refinements.layer),
   Layer.provide(FetchHttpClient.layer)
 )
 
-// For `pnpm dev`: the same API as a Node request handler that Vite mounts on
-// its own server (see vite.config.ts), so the app stays one process and one
-// port. Built once per module load; Vite reloads the module when server/
-// changes.
 export const makeNodeHandler = Effect.gen(function*() {
   const scope = yield* Scope.Scope
   const app = yield* HttpRouter.toHttpEffect(ApiRoutes)

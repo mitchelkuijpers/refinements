@@ -3,9 +3,6 @@ import type { Triage } from "../src/domain/Project.ts"
 import type { Draft, Language, Session } from "../src/domain/Session.ts"
 import { Claude, type GrillOutput, type OnActivity, type TriageInput } from "./Claude.ts"
 
-// Claude for DEMO=1: scripted questions, draft and triage, with a few
-// seconds of made-up activity so the loader shows, and no tokens spent.
-
 const pretend = (onActivity: OnActivity, lines: ReadonlyArray<string>) =>
   Effect.forEach(lines, (line) => onActivity(line).pipe(Effect.andThen(Effect.sleep("700 millis"))), { discard: true })
 
@@ -106,7 +103,6 @@ const draft = (session: Session, onActivity: OnActivity) => Effect.gen(function*
   return { output, agentSessionId: undefined }
 })
 
-// Reads the same signals Claude would, by keyword.
 const triage = (inputs: ReadonlyArray<TriageInput>, language: Language) => Effect.gen(function*() {
   yield* Effect.sleep("1200 millis")
   const read = inputs.map(({ blockedBy, issue }) => {

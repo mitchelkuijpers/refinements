@@ -1,5 +1,15 @@
 {
   "$schema": "./node_modules/@effect/tsgo/oxlint-schema.json",
   "extends": ["./node_modules/@effect/tsgo/oxlint-presets/recommended.json"],
+  "jsPlugins": ["./lint/no-comments.js"],
+  "rules": {
+    "local/no-comments": "error"
+  },
+  "overrides": [
+    {
+      "files": ["server/Claude.ts"],
+      "rules": { "effecttsgo/abort-controller-in-effect": "off" }
+    }
+  ],
   "ignorePatterns": ["dist", "test-results"]
 }

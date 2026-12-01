@@ -8,11 +8,6 @@ import { homedir } from "node:os"
 import { DemoMode } from "./Demo.ts"
 import { ApiRoutes } from "./Http.ts"
 
-// The installed `refinements` command: serves the built UI and the same API
-// as `pnpm dev`, without Vite. Settings live in ~/.config/refinements/.env
-// and sessions and checkouts in ~/.local/share/refinements, so it doesn't
-// matter which folder it's started from.
-
 const PackageJson = Schema.fromJsonString(Schema.Struct({ version: Schema.String }))
 
 const main = Effect.gen(function*() {
@@ -43,32 +38,27 @@ const main = Effect.gen(function*() {
     )
   }, (flags) =>
     Effect.gen(function*() {
-      // First run: start from the documented example so every setting is visible.
       yield* fs.makeDirectory(configDir, { recursive: true })
       if (!(yield* fs.exists(configFile))) yield* fs.copyFile(path.join(root, ".env.example"), configFile)
 
-      // Flags win over real environment variables, which win over the file.
-      const settings = ConfigProvider.orElse(ConfigProvider.fromEnv(), yield* ConfigProvider.fromDotEnv({ path: configFile }))
-      const demo = flags.demo || (yield* DemoMode.parse(settings))
-      const provider = ConfigProvider.fromUnknown(flags.demo ? { DEMO: "1" } : {}).pipe(
-        ConfigProvider.orElse(settings),
+      const envThenFile = ConfigProvider.orElse(ConfigProvider.fromEnv(), yield* ConfigProvider.fromDotEnv({ path: configFile }))
+      const demo = flags.demo || (yield* DemoMode.parse(envThenFile))
+      const flagsThenEnvThenFile = ConfigProvider.fromUnknown(flags.demo ? { DEMO: "1" } : {}).pipe(
+        ConfigProvider.orElse(envThenFile),
         ConfigProvider.orElse(ConfigProvider.fromUnknown({
-          // Demo sessions stay apart from real ones.
           DATA_DIR: demo ? path.join(dataDir, "demo") : dataDir,
           REPOS_DIR: path.join(dataDir, "repos")
         }))
       )
       const port = Option.getOrUndefined(flags.port) ??
-        (yield* Config.Port("PORT").pipe(Config.withDefault(5180)).parse(provider))
+        (yield* Config.Port("PORT").pipe(Config.withDefault(5180)).parse(flagsThenEnvThenFile))
       const host = Option.getOrUndefined(flags.host) ??
-        (yield* Config.String("HOST").pipe(Config.withDefault("localhost")).parse(provider))
+        (yield* Config.String("HOST").pipe(Config.withDefault("localhost")).parse(flagsThenEnvThenFile))
       const tokenSet = yield* Config.String("GITLAB_TOKEN").pipe(
         Config.withDefault(""),
         Config.map((token) => token !== "")
-      ).parse(provider)
+      ).parse(flagsThenEnvThenFile)
 
-      // Built files by path, with hashed assets cached for good; any other
-      // page is the app itself (client-side routes).
       const Static = Layer.mergeAll(
         HttpStaticServer.layer({
           root: path.join(client, "assets"),
@@ -79,8 +69,7 @@ const main = Effect.gen(function*() {
       )
 
       const url = `http://${host}:${port}`
-      // Once the server listens.
-      const Announce = Layer.effectDiscard(
+      const AnnounceOnceListening = Layer.effectDiscard(
         Effect.gen(function*() {
           yield* HttpServer.HttpServer
           yield* Console.log(`Refinements ${url}${demo ? " (demo)" : ""}`)
@@ -96,10 +85,10 @@ const main = Effect.gen(function*() {
 
       const App = Layer.mergeAll(
         HttpRouter.serve(Layer.mergeAll(ApiRoutes, Static), { disableListenLog: true, disableLogger: true }),
-        Announce
+        AnnounceOnceListening
       ).pipe(
         Layer.provide(NodeHttpServer.layer(createServer, { port, host })),
-        Layer.provide(ConfigProvider.layer(provider))
+        Layer.provide(ConfigProvider.layer(flagsThenEnvThenFile))
       )
 
       return yield* Layer.launch(App).pipe(

@@ -1,10 +1,5 @@
 import type { Html } from "@effect/ui/html"
 
-// Just enough GitLab Markdown to read an issue nicely: headings, paragraphs,
-// task lists, bullet and numbered lists, fenced code, inline code, bold and
-// links. Built as elements, never as HTML strings, so an issue can't inject
-// markup.
-
 type Block =
   | { readonly _tag: "Heading"; readonly level: number; readonly text: string }
   | { readonly _tag: "Paragraph"; readonly text: string }
@@ -57,7 +52,6 @@ const parse = (source: string): ReadonlyArray<Block> => {
         const task = text.match(/^\[([ xX])\]\s+(.*)$/)
         items.push(task ? { text: task[2]!, task: task[1] !== " " } : { text, task: null })
         i++
-        // Continuation lines of the same item.
         while (i < lines.length && /^\s{2,}\S/.test(lines[i]!) && !listItem.test(lines[i]!)) {
           items[items.length - 1] = { ...items[items.length - 1]!, text: `${items[items.length - 1]!.text} ${lines[i]!.trim()}` }
           i++

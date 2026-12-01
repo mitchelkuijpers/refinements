@@ -4,8 +4,6 @@ import { Query } from "@effect/ui"
 import { AsyncResult } from "effect/reactivity"
 import { Effect, Schema } from "effect"
 
-// While the agent explores the code, the session polls so its live activity
-// ("Reading src/orders/cancel.ts") and then its questions show up on their own.
 export class GetSession extends Query.Service<GetSession>()("refinements/GetSession", {
   args: { id: Schema.String },
   success: Session,

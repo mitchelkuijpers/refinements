@@ -1,7 +1,5 @@
 import type { Session } from "../src/domain/Session.ts"
 
-// The comment posted next to the refined description: every question with
-// its answers, then the free discussion, so nothing said in the room is lost.
 export const transcriptNote = (session: Session) => {
   const nl = session.language === "nl"
   const heading = nl ? "## Refinement-transcript" : "## Refinement transcript"

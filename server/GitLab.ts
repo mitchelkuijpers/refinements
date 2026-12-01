@@ -6,15 +6,10 @@ import type { Blocker } from "../src/domain/Project.ts"
 import type { Draft, Issue } from "../src/domain/Session.ts"
 import { DemoMode } from "./Demo.ts"
 
-// Everything the app needs from GitLab: the issues waiting for refinement,
-// the issue itself, publishing the refined ticket, and a checkout of the
-// project for Claude to read.
-
 export interface ProjectInfo {
   readonly path: string
   readonly name: string
   readonly group: string
-  // Open issues with the refinement label.
   readonly toRefine: number
 }
 
@@ -26,9 +21,7 @@ export interface CandidateInfo {
 }
 
 export interface Labels {
-  // The label that puts an issue on the refinement list.
   readonly toRefine: string
-  // The one it gets once it's refined.
   readonly refined: string
 }
 
@@ -36,18 +29,12 @@ export class GitLab extends Context.Service<GitLab, {
   readonly configured: boolean
   readonly labels: Labels
   readonly fetchIssue: (reference: string) => Effect.Effect<Issue, GitLabError>
-  // Publishing writes the refined ticket and swaps the refinement label for
-  // the refined one.
   readonly updateIssue: (projectPath: string, iid: number, draft: Draft) => Effect.Effect<void, GitLabError>
   readonly addNote: (projectPath: string, iid: number, body: string) => Effect.Effect<void, GitLabError>
-  // Projects you're a member of, most recently active first.
   readonly listProjects: (search: string) => Effect.Effect<ReadonlyArray<ProjectInfo>, GitLabError>
-  // The issues waiting for refinement, oldest first, with their open blockers.
   readonly listCandidates: (projectPath: string) => Effect.Effect<ReadonlyArray<CandidateInfo>, GitLabError>
-  // A local checkout of the project for Claude to read.
   readonly checkoutProject: (projectPath: string) => Effect.Effect<string, GitLabError>
 }>()("refinements/GitLab") {
-  // DEMO=1 swaps in a small in-memory GitLab (server/GitLabFake.ts).
   static readonly layer = Layer.unwrap(Effect.gen(function*() {
     if (yield* DemoMode) return (yield* Effect.promise(() => import("./GitLabFake.ts"))).layer
     return layerLive
@@ -59,8 +46,6 @@ export const LabelsConfig = Config.all({
   refined: Config.String("REFINED_LABEL").pipe(Config.withDefault("ready-for-development"))
 })
 
-// https://gitlab.com/group/sub/project/-/issues/123 -> group/sub/project, 123
-// Also accepts the short form group/project#123.
 export const parseIssueRef = (input: string): Effect.Effect<{ projectPath: string; iid: number }, GitLabError> => {
   const trimmed = input.trim()
   const short = trimmed.match(/^([\w.-]+(?:\/[\w.-]+)+)#(\d+)$/)
@@ -72,7 +57,6 @@ export const parseIssueRef = (input: string): Effect.Effect<{ projectPath: strin
   )
 }
 
-// The parts of GitLab's REST answers we read.
 const Author = Schema.Struct({ name: Schema.String })
 
 const GitLabIssue = Schema.Struct({
@@ -130,7 +114,6 @@ const layerLive = Layer.effect(
       HttpClient.mapRequest(HttpClientRequest.prependUrl(`${base}/api/v4`))
     )
 
-    // GitLab's own words on what went wrong are the most useful error.
     const execute = (
       request: HttpClientRequest.HttpClientRequest
     ): Effect.Effect<HttpClientResponse.HttpClientResponse, GitLabError> =>
@@ -196,7 +179,6 @@ const layerLive = Layer.effect(
           remove_labels: labels.toRefine
         }),
       addNote: (projectPath, iid, body) => send("POST", `${issuePath(projectPath, iid)}/notes`, { body }),
-      // With how many open issues carry the refinement label (one call for all).
       listProjects: Effect.fn("GitLab.listProjects")(function*(search) {
         const query: Record<string, string> = {
           membership: "true",
@@ -221,7 +203,6 @@ const layerLive = Layer.effect(
           toRefine: issues.filter((issue) => issue.project_id === project.id).length
         }))
       }),
-      // "Is blocked by" links are a GitLab Premium feature.
       listCandidates: Effect.fn("GitLab.listCandidates")(function*(projectPath) {
         const issues = yield* get(Schema.Array(GitLabListedIssue), `/projects/${encodeURIComponent(projectPath)}/issues`, {
           state: "opened",
@@ -242,7 +223,6 @@ const layerLive = Layer.effect(
             }))
           ), { concurrency: 8 })
       }),
-      // Cloned once into REPOS_DIR, then fast-forwarded before each session.
       checkoutProject: Effect.fn("GitLab.checkoutProject")(function*(projectPath) {
         const target = path.resolve(reposDir, projectPath)
         const remote = `${base}/${projectPath}.git`
@@ -263,8 +243,8 @@ const layerLive = Layer.effect(
           Effect.mapError(failed)
         )
         if (code !== 0) return yield* new GitLabError({ message: `Couldn't clone ${projectPath} (git exited with ${code}).` })
-        // Don't leave the token in .git/config.
-        yield* git(["-C", target, "remote", "set-url", "origin", remote]).pipe(Effect.mapError(failed))
+        const removeTokenFromGitConfig = git(["-C", target, "remote", "set-url", "origin", remote])
+        yield* removeTokenFromGitConfig.pipe(Effect.mapError(failed))
         return target
       })
     })

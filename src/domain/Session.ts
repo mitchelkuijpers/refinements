@@ -1,9 +1,6 @@
 import { Query } from "@effect/ui"
 import { Schema } from "effect"
 
-// One refinement session: a GitLab issue, everything the team said about it,
-// the questions Claude asked, and the refined ticket it drafted.
-
 export const Language = Schema.Literals(["nl", "en"])
 export type Language = typeof Language.Type
 
@@ -48,8 +45,6 @@ export const Question = Schema.Struct({
   text: Schema.String,
   why: Schema.String,
   codeRefs: Schema.Array(CodeRef),
-  // Optional HTML from Claude (a table, diagram or chart) that explains the
-  // question. Rendered in a sandboxed frame, never in the page itself.
   explanation: Schema.optionalKey(Schema.NullOr(Schema.String)),
   status: QuestionStatus
 })
@@ -60,7 +55,6 @@ export type AgentStatus = typeof AgentStatus.Type
 
 export const Agent = Schema.Struct({
   status: AgentStatus,
-  // What the agent is doing right now, e.g. "Reading src/orders/cancel.ts".
   activity: Schema.Array(Schema.String),
   error: Schema.NullOr(Schema.String),
   readiness: Schema.Finite,

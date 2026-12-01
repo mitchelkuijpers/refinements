@@ -3,11 +3,6 @@ import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/ht
 import { Backlog, Project, Triage } from "./Project.ts"
 import { Config, Draft, Language, Session, SessionSummary } from "./Session.ts"
 
-// The contract between the UI and our server. The server implements it in
-// server/Http.ts and the UI derives its client from it (src/services/Api.ts),
-// so a route, a payload or an error can't drift between the two.
-
-// Every error the server can answer with carries a message for the team.
 export class BadRequest extends Schema.TaggedError<BadRequest, { readonly brand: unique symbol }>()("BadRequest", {
   message: Schema.String
 }, { httpApiStatus: 400 }) {}
@@ -38,7 +33,6 @@ export class HexError extends Schema.TaggedError<HexError, { readonly brand: uni
   message: Schema.String
 }, { httpApiStatus: 502 }) {}
 
-// Any of the above: the client shows its message as is.
 export const ServerError = Schema.Union([BadRequest, SessionNotFound, NoSpeech, GitLabError, ClaudeError, HexError])
 export type ServerError = typeof ServerError.Type
 
@@ -75,7 +69,6 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
     success: Session,
     error: SessionNotFound
   }))
-  // The recording goes up as raw bytes; `mime` says what the browser recorded.
   .add(HttpApiEndpoint.post("record", "/sessions/:id/recordings", {
     params: sessionId,
     query: {
