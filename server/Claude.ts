@@ -216,15 +216,16 @@ made; anything still undecided goes under open questions. Be concise. Don't
 include the transcript; it is attached separately.`
 
 const describeTool = (path: Path.Path, cwd: string, name: string, input: Record<string, unknown>) => {
+  const text = (value: unknown) => (typeof value === "string" ? value : "")
   const rel = (p: unknown) => (typeof p === "string" ? path.relative(cwd, path.resolve(cwd, p)) || "." : "")
   switch (name) {
     case "Read":
       return `Reading ${rel(input.file_path)}`
     case "Grep":
-      return `Searching for “${String(input.pattern ?? "")}”${input.path ? ` in ${rel(input.path)}` : ""}`
+      return `Searching for “${text(input.pattern)}”${input.path ? ` in ${rel(input.path)}` : ""}`
     case "Glob": {
       // A bare wildcard says nothing; name what it looks for, or just "files".
-      const pattern = String(input.pattern ?? "")
+      const pattern = text(input.pattern)
       return /^[*/.]*$/.test(pattern) ? "Looking through the files" : `Looking for ${pattern}`
     }
     default:

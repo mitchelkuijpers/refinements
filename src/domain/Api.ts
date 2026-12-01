@@ -8,11 +8,11 @@ import { Config, Draft, Language, Session, SessionSummary } from "./Session.ts"
 // so a route, a payload or an error can't drift between the two.
 
 // Every error the server can answer with carries a message for the team.
-export class BadRequest extends Schema.TaggedError<BadRequest>()("BadRequest", {
+export class BadRequest extends Schema.TaggedError<BadRequest, { readonly brand: unique symbol }>()("BadRequest", {
   message: Schema.String
 }, { httpApiStatus: 400 }) {}
 
-export class SessionNotFound extends Schema.TaggedError<SessionNotFound>()("SessionNotFound", {
+export class SessionNotFound extends Schema.TaggedError<SessionNotFound, { readonly brand: unique symbol }>()("SessionNotFound", {
   id: Schema.String
 }, { httpApiStatus: 404 }) {
   override get message() {
@@ -20,21 +20,21 @@ export class SessionNotFound extends Schema.TaggedError<SessionNotFound>()("Sess
   }
 }
 
-export class NoSpeech extends Schema.TaggedError<NoSpeech>()("NoSpeech", {}, { httpApiStatus: 422 }) {
+export class NoSpeech extends Schema.TaggedError<NoSpeech, { readonly brand: unique symbol }>()("NoSpeech", {}, { httpApiStatus: 422 }) {
   override get message() {
     return "Hex didn't hear any speech in that recording."
   }
 }
 
-export class GitLabError extends Schema.TaggedError<GitLabError>()("GitLabError", {
+export class GitLabError extends Schema.TaggedError<GitLabError, { readonly brand: unique symbol }>()("GitLabError", {
   message: Schema.String
 }, { httpApiStatus: 502 }) {}
 
-export class ClaudeError extends Schema.TaggedError<ClaudeError>()("ClaudeError", {
+export class ClaudeError extends Schema.TaggedError<ClaudeError, { readonly brand: unique symbol }>()("ClaudeError", {
   message: Schema.String
 }, { httpApiStatus: 502 }) {}
 
-export class HexError extends Schema.TaggedError<HexError>()("HexError", {
+export class HexError extends Schema.TaggedError<HexError, { readonly brand: unique symbol }>()("HexError", {
   message: Schema.String
 }, { httpApiStatus: 502 }) {}
 

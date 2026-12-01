@@ -22,7 +22,8 @@
     "start": "node bin/refinements.js",
     "prepack": "pnpm build",
     "typecheck": "effect-tsgo tsc --noEmit",
-    "verify:explanations": "node scripts/verify-explanations.ts"
+    "verify:explanations": "node scripts/verify-explanations.ts",
+    "lint": "effect-tsgo oxlint --type-aware --deny-warnings"
   },
   "imports": {
     "#domain/*": "./src/domain/*.ts",
@@ -39,6 +40,8 @@
     "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@6679263",
     "@types/node": "^25.0.0",
     "effect": "^4.1.7",
+    "oxlint": "1.95.0",
+    "oxlint-tsgolint": "7.0.2009",
     "playwright": "1.65.1",
     "typescript": "^7.0.2",
     "vite": "^8.4.0"

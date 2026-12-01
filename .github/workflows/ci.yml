@@ -1,4 +1,4 @@
-# Every pull request and every push to main: typecheck and build.
+# Every pull request and every push to main: typecheck, lint and build.
 name: CI
 
 on:
@@ -17,4 +17,5 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
+      - run: pnpm lint
       - run: pnpm build

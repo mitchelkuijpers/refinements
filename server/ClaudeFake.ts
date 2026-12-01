@@ -25,7 +25,7 @@ const grill = (session: Session, onActivity: OnActivity) => Effect.gen(function*
     "Reading README.md",
     "Looking through the files",
     "Searching for “session” in src",
-    round === 1 ? "Reading src/pages/sessions/SessionPage.ts" : "Reading server/api.ts"
+    round === 1 ? "Reading src/pages/sessions/SessionPage.ts" : "Reading server/Refinements.ts"
   ])
   const output: GrillOutput = round === 1
     ? {
@@ -47,7 +47,7 @@ const grill = (session: Session, onActivity: OnActivity) => Effect.gen(function*
         {
           question: t(language, "Wat moet er in GitLab staan als een antwoord later verandert?", "What should GitLab show when an answer changes later?"),
           why: t(language, "Publiceren schrijft nu alleen de laatste versie.", "Publishing writes only the latest version today."),
-          codeRefs: [{ path: "server/api.ts", line: null, note: t(language, "publish", "publish") }],
+          codeRefs: [{ path: "server/Refinements.ts", line: null, note: t(language, "publish", "publish") }],
           explanation: null
         }
       ]

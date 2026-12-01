@@ -16,7 +16,7 @@ import { AppRoute } from "../routes.ts"
 const AppNavigation = Router.navigable(AppRoute)
 
 export const RepoPageMessage = UiSchema.TaggedEnum({
-  ClickedIssue: { iid: Schema.Number },
+  ClickedIssue: { iid: Schema.Finite },
   ToggledLanguage: { language: Language },
   ClickedHelp: {},
   SucceededTriage: { triage: Triage },

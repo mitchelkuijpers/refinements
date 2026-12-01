@@ -7,7 +7,7 @@ export const Project = Schema.Struct({
   name: Schema.String,
   group: Schema.String,
   // Open issues with the refinement label.
-  toRefine: Schema.Number,
+  toRefine: Schema.Finite,
   // The project of the most recent session.
   lastUsed: Schema.Boolean
 })
@@ -22,7 +22,7 @@ export type Blocker = typeof Blocker.Type
 
 // An issue waiting for refinement, with what GitLab knows about it.
 export const Candidate = Schema.Struct({
-  iid: Schema.Number,
+  iid: Schema.Finite,
   title: Schema.String,
   webUrl: Schema.String,
   // Open "is blocked by" links; closed blockers don't count.
@@ -33,7 +33,7 @@ export const Candidate = Schema.Struct({
 export type Candidate = typeof Candidate.Type
 
 export const Refined = Schema.Struct({
-  iid: Schema.Number,
+  iid: Schema.Finite,
   title: Schema.String,
   sessionId: Schema.String
 })
@@ -55,7 +55,7 @@ export type TriageStatus = typeof TriageStatus.Type
 export const Triage = Schema.Struct({
   suggestion: Schema.String,
   issues: Schema.Array(Schema.Struct({
-    iid: Schema.Number,
+    iid: Schema.Finite,
     status: TriageStatus,
     note: Schema.String
   }))

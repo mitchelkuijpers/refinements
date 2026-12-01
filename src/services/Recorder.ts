@@ -3,7 +3,7 @@ import { Context, Effect, Layer, Queue, Schema, Stream } from "effect"
 // The laptop's microphone. One recording at a time: start, watch the level
 // while the team talks, stop to get the audio back for Hex to transcribe.
 
-export class RecorderError extends Schema.TaggedError<RecorderError>()("RecorderError", {
+export class RecorderError extends Schema.TaggedError<RecorderError, { readonly brand: unique symbol }>()("RecorderError", {
   message: Schema.String
 }) {}
 

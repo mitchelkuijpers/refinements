@@ -43,7 +43,7 @@ mise run setup         # packages, Playwright's Chromium, .env from the example
 mise run dev           # http://localhost:5180
 ```
 
-`mise run demo` starts it without GitLab or Claude, and `mise run check` runs the typecheck and the explanation checks.
+`mise run demo` starts it without GitLab or Claude, and `mise run check` runs the typecheck, the linter and the explanation checks.
 
 Without mise: Node 26 and pnpm, then `pnpm install`, `cp .env.example .env` and `pnpm dev`. Also needs [Hex](https://github.com/anomalyco/hex) in Applications (or its `hex` CLI on `PATH`, or `HEX_BIN`), and Claude credentials (`ANTHROPIC_API_KEY` or a Claude Code login). The home page shows whether Hex and GitLab are reachable.
 
@@ -67,4 +67,4 @@ Server and UI are both [Effect v4](https://effect.website/docs/v4/getting-starte
   - `services/Api.ts`: the UI's client for the API
   - `services/Recorder.ts`: the microphone (MediaRecorder + level meter)
 
-`pnpm typecheck` runs TypeScript through [`@effect/tsgo`](https://github.com/Effect-TS/tsgo), which adds Effect's own diagnostics. For the same diagnostics in your editor, point it at `node_modules/.bin/effect-tsgo` as its TypeScript server (`effect-tsgo tsc --lsp --stdio`).
+`pnpm typecheck` runs TypeScript through [`@effect/tsgo`](https://github.com/Effect-TS/tsgo), which adds Effect's own diagnostics. `pnpm lint` runs [Oxlint](https://oxc.rs) with Effect's rules (the `recommended` preset from `@effect/tsgo`, see `.oxlintrc.json`), and any warning fails it. Its `outdated-api` rule flags Effect APIs that were removed or renamed in v4. For the same diagnostics in your editor, point it at `node_modules/.bin/effect-tsgo` as its TypeScript server (`effect-tsgo tsc --lsp --stdio`).
