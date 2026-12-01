@@ -127,6 +127,7 @@ const issueCountsQuery = (count: number) => {
 }
 
 const LISTED = 30
+const CANDIDATES = 50
 const SEARCH_PAGE = 100
 const SEARCH_PAGES = 10
 
@@ -134,10 +135,21 @@ const repoPath = (projectPath: string) => `/repos/${projectPath.split("/").map(e
 
 const issuePath = (projectPath: string, iid: number) => `${repoPath(projectPath)}/issues/${iid}`
 
-const referenceOf = (htmlUrl: string, fallback: string) => {
+const locate = (htmlUrl: string): IssueRef | null => {
   const match = URL.parse(htmlUrl)?.pathname.match(/^\/([^/]+\/[^/]+)\/issues\/(\d+)/)
-  return match ? `${match[1]}#${match[2]}` : fallback
+  return match && isRepository(match[1]!) ? { projectPath: match[1]!, iid: Number(match[2]) } : null
 }
+
+const referenceOf = (htmlUrl: string, fallback: string) => {
+  const found = locate(htmlUrl)
+  return found ? `${found.projectPath}#${found.iid}` : fallback
+}
+
+const labelNames = (issue: typeof GitHubIssue.Type) =>
+  issue.labels.flatMap((label) => {
+    const name = typeof label === "string" ? label : label.name
+    return typeof name === "string" ? [name] : []
+  })
 
 export const layer = Layer.effect(
   IssueTracker,
@@ -266,47 +278,54 @@ export const layer = Layer.effect(
           )
         )
 
+    const current = Effect.fnUntraced(function*(projectPath: string, iid: number) {
+      const issue = yield* get(GitHubIssue, issuePath(yield* repository(projectPath), iid))
+      if (issue.pull_request !== undefined) {
+        return yield* new IssueTrackerError({ message: `${projectPath}#${iid} is a pull request, not an issue.` })
+      }
+      const found = locate(issue.html_url)
+      if (found === null) {
+        return yield* new IssueTrackerError({
+          message: `GitHub sent something unexpected: ${issue.html_url} is not an issue.`
+        })
+      }
+      return { issue, path: issuePath(found.projectPath, found.iid), ...found }
+    })
+
     return IssueTracker.of({
       provider: "github",
       configured: Option.isSome(token),
       labels,
       fetchIssue: Effect.fn("GitHub.fetchIssue")(function*(reference) {
-        const { iid, projectPath } = yield* parseIssueRef(reference)
-        const [issue, comments] = yield* Effect.all([
-          get(GitHubIssue, issuePath(projectPath, iid)),
-          get(Schema.Array(GitHubComment), `${issuePath(projectPath, iid)}/comments`, { per_page: "100" })
-        ], { concurrency: 2 })
-        if (issue.pull_request !== undefined) {
-          return yield* new IssueTrackerError({ message: `${projectPath}#${iid} is a pull request, not an issue.` })
-        }
+        const asked = yield* parseIssueRef(reference)
+        const { iid, issue, path, projectPath } = yield* current(asked.projectPath, asked.iid)
+        const comments = yield* get(Schema.Array(GitHubComment), `${path}/comments`, { per_page: "100" })
         return {
           provider: "github" as const,
           webUrl: issue.html_url,
           projectPath,
-          iid: issue.number,
+          iid,
           title: issue.title,
           description: issue.body ?? "",
-          labels: issue.labels.flatMap((label) => {
-            const name = typeof label === "string" ? label : label.name
-            return typeof name === "string" ? [name] : []
-          }),
+          labels: labelNames(issue),
           author: issue.user?.login ?? "ghost",
           comments: comments.map((c) => ({ author: c.user?.login ?? "ghost", body: c.body ?? "" }))
         }
       }),
       updateIssue: Effect.fn("GitHub.updateIssue")(function*(projectPath, iid, draft) {
-        const issue = issuePath(yield* repository(projectPath), iid)
-        yield* send("PATCH", issue, { title: draft.title, body: draft.description }).pipe(Effect.flatMap(accepted))
-        yield* send("POST", `${issue}/labels`, { labels: [labels.refined] }).pipe(Effect.flatMap(accepted))
-        const removed = yield* send("DELETE", `${issue}/labels/${encodeURIComponent(labels.toRefine)}`)
-        if (removed.status !== 404) yield* accepted(removed)
+        const { issue, path } = yield* current(projectPath, iid)
+        const swapped = [labels.toRefine.toLowerCase(), labels.refined.toLowerCase()]
+        const kept = labelNames(issue).filter((name) => !swapped.includes(name.toLowerCase()))
+        yield* send("PATCH", path, {
+          title: draft.title,
+          body: draft.description,
+          labels: [...kept, labels.refined]
+        }).pipe(Effect.flatMap(accepted))
       }),
-      addNote: (projectPath, iid, body) =>
-        repository(projectPath).pipe(
-          Effect.flatMap((path) => send("POST", `${issuePath(path, iid)}/comments`, { body })),
-          Effect.flatMap(accepted),
-          Effect.asVoid
-        ),
+      addNote: Effect.fn("GitHub.addNote")(function*(projectPath, iid, body) {
+        const { path } = yield* current(projectPath, iid)
+        yield* send("POST", `${path}/comments`, { body }).pipe(Effect.flatMap(accepted))
+      }),
       listProjects: Effect.fn("GitHub.listProjects")(function*(search) {
         const repositories = yield* listRepositories(search)
         if (repositories.length === 0) return []
@@ -331,10 +350,10 @@ export const layer = Layer.effect(
           labels: labels.toRefine,
           sort: "created",
           direction: "asc",
-          per_page: "50"
+          per_page: "100"
         })
         return yield* Effect.forEach(
-          issues.filter((issue) => issue.pull_request === undefined),
+          issues.filter((issue) => issue.pull_request === undefined).slice(0, CANDIDATES),
           (issue) =>
             Effect.map(blockedBy(path, issue), (blockers) => ({
               iid: issue.number,

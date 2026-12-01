@@ -18,6 +18,7 @@ interface Received {
 interface Answer {
   readonly status?: number
   readonly body?: unknown
+  readonly location?: string
 }
 
 const received: Array<Received> = []
@@ -35,8 +36,8 @@ const server = createServer((req, res) => {
       body: text === "" ? null : JSON.parse(text)
     }
     received.push(request)
-    const { body, status = 200 } = answer(request)
-    res.writeHead(status, { "content-type": "application/json" })
+    const { body, location, status = 200 } = answer(request)
+    res.writeHead(status, { "content-type": "application/json", ...(location === undefined ? {} : { location }) })
     res.end(body === undefined ? "" : JSON.stringify(body))
   })
 })
@@ -160,7 +161,7 @@ try {
       author: "ghost",
       comments: [{ author: "hubot", body: "First" }, { author: "ghost", body: "" }]
     })
-    assert.deepEqual(calls().sort(), [
+    assert.deepEqual(calls(), [
       "GET /repos/acme/app/issues/12",
       "GET /repos/acme/app/issues/12/comments?per_page=100"
     ])
@@ -172,9 +173,47 @@ try {
   })
 
   await check("a pull request is not an issue", async () => {
-    answer = ({ path }) => ({ body: path.endsWith("/comments?per_page=100") ? [] : issue(9, { pull_request: {} }) })
+    answer = () => ({ body: issue(9, { pull_request: {}, html_url: "https://github.com/acme/app/pull/9" }) })
     const reason = await refused((tracker) => tracker.fetchIssue("acme/app#9"))
     assert.equal(reason, "acme/app#9 is a pull request, not an issue.")
+    assert.deepEqual(calls(), ["GET /repos/acme/app/issues/9"])
+  })
+
+  const moved = ({ method, path }: Received): Answer =>
+    path.startsWith("/repos/acme/old/issues/5")
+      ? {
+        status: method === "GET" ? 301 : 500,
+        location: path.replace("/repos/acme/old/issues/5", "/repositories/9/issues/12")
+      }
+      : path === "/repositories/9/issues/12"
+      ? { body: issue(12, { html_url: "https://github.com/Acme/New/issues/12" }) }
+      : path === "/repos/Acme/New/issues/12/comments?per_page=100"
+      ? { body: [{ body: "Moved", user: { login: "hubot" } }] }
+      : path.startsWith("/repos/Acme/New/issues/12")
+      ? { status: method === "POST" ? 201 : 200, body: {} }
+      : { status: 404, body: { message: "Not Found" } }
+
+  await check("an issue that moved is read where it lives now", async () => {
+    answer = moved
+    const fetched = await withTracker((tracker) => tracker.fetchIssue("acme/old#5"))
+    assert.equal(fetched.projectPath, "Acme/New")
+    assert.equal(fetched.iid, 12)
+    assert.equal(fetched.webUrl, "https://github.com/Acme/New/issues/12")
+    assert.deepEqual(fetched.comments, [{ author: "hubot", body: "Moved" }])
+  })
+
+  await check("an issue that moved is written where it lives now", async () => {
+    answer = moved
+    await withTracker((tracker) =>
+      Effect.andThen(
+        tracker.updateIssue("acme/old", 5, { title: "T", description: "D" }),
+        tracker.addNote("acme/old", 5, "## Transcript")
+      )
+    )
+    assert.deepEqual(calls().filter((call) => !call.startsWith("GET ")), [
+      "PATCH /repos/Acme/New/issues/12",
+      "POST /repos/Acme/New/issues/12/comments"
+    ])
   })
 
   await check("errors carry the status", async () => {
@@ -183,44 +222,29 @@ try {
     assert.match(reason, /^GitHub answered 404: .*Not Found/)
   })
 
-  await check("update the issue and swap the labels", async () => {
-    answer = () => ({ body: {} })
+  await check("update the issue and swap the labels in one write", async () => {
+    answer = ({ method }) => ({
+      body: method === "GET" ? issue(12, { labels: [{ name: "To Refine" }, "plain", { name: "refined" }] }) : {}
+    })
     await withTracker((tracker) => tracker.updateIssue("acme/app", 12, { title: "New title", description: "New body" }))
-    assert.deepEqual(calls(), [
-      "PATCH /repos/acme/app/issues/12",
-      "POST /repos/acme/app/issues/12/labels",
-      "DELETE /repos/acme/app/issues/12/labels/to%20refine"
-    ])
-    assert.deepEqual(received[0]!.body, { title: "New title", body: "New body" })
-    assert.deepEqual(received[1]!.body, { labels: ["refined"] })
-    assert.equal(received[2]!.body, null)
-    assert.equal(received[0]!.headers.authorization, "Bearer stub-token")
+    assert.deepEqual(calls(), ["GET /repos/acme/app/issues/12", "PATCH /repos/acme/app/issues/12"])
+    assert.deepEqual(received[1]!.body, { title: "New title", body: "New body", labels: ["plain", "refined"] })
+    assert.equal(received[1]!.headers.authorization, "Bearer stub-token")
   })
 
-  await check("a label that was already removed is fine", async () => {
-    answer = ({ method }) => (method === "DELETE" ? { status: 404, body: { message: "Label does not exist" } } : {})
-    await withTracker((tracker) => tracker.updateIssue("acme/app", 12, { title: "T", description: "D" }))
-    assert.equal(calls().length, 3)
-  })
-
-  await check("a refused update stops before the labels", async () => {
-    answer = () => ({ status: 403, body: { message: "Resource not accessible" } })
+  await check("a refused update is reported", async () => {
+    answer = ({ method }) =>
+      method === "GET" ? { body: issue(12) } : { status: 403, body: { message: "Resource not accessible" } }
     const reason = await refused((tracker) => tracker.updateIssue("acme/app", 12, { title: "T", description: "D" }))
     assert.match(reason, /^GitHub answered 403/)
-    assert.deepEqual(calls(), ["PATCH /repos/acme/app/issues/12"])
-  })
-
-  await check("a refused label removal fails", async () => {
-    answer = ({ method }) => (method === "DELETE" ? { status: 500, body: { message: "Oops" } } : {})
-    const reason = await refused((tracker) => tracker.updateIssue("acme/app", 12, { title: "T", description: "D" }))
-    assert.match(reason, /^GitHub answered 500/)
+    assert.deepEqual(calls(), ["GET /repos/acme/app/issues/12", "PATCH /repos/acme/app/issues/12"])
   })
 
   await check("add a comment", async () => {
-    answer = () => ({ status: 201, body: {} })
+    answer = ({ method }) => (method === "GET" ? { body: issue(12) } : { status: 201, body: {} })
     await withTracker((tracker) => tracker.addNote("acme/app", 12, "## Transcript"))
-    assert.deepEqual(calls(), ["POST /repos/acme/app/issues/12/comments"])
-    assert.deepEqual(received[0]!.body, { body: "## Transcript" })
+    assert.deepEqual(calls(), ["GET /repos/acme/app/issues/12", "POST /repos/acme/app/issues/12/comments"])
+    assert.deepEqual(received[1]!.body, { body: "## Transcript" })
   })
 
   await check("nothing is sent for something that is not a repository", async () => {
@@ -324,7 +348,7 @@ try {
     })
     assert.equal(
       calls()[0],
-      "GET /repos/acme/app/issues?state=open&labels=to+refine&sort=created&direction=asc&per_page=50"
+      "GET /repos/acme/app/issues?state=open&labels=to+refine&sort=created&direction=asc&per_page=100"
     )
     assert.deepEqual(calls().slice(1).sort(), [
       "GET /repos/acme/app/issues/3/dependencies/blocked_by?per_page=100",
