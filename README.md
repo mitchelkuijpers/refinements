@@ -36,7 +36,7 @@ Every round resumes the same agent session, so what Claude learned about the cod
 
 With Biscotti the record button opens `biscotti://record?title=Refinement group/project#12 · discussion`, which starts a recording there right away. The session shows "Recording in Biscotti"; stop the recording in Biscotti when you're done. The app then looks the meeting up through Biscotti's local MCP server (`http://127.0.0.1:8516/mcp`), waits for the transcript and adds it to the session by itself, as a discussion fragment or as the answer to the question you recorded it for. "Don't import" stops waiting; the recording stays in Biscotti. Speaker names are what Biscotti knows the moment its transcript is ready: a voice it hasn't put a name to arrives as `Speaker 2`, and names you give it afterwards stay in Biscotti.
 
-`BISCOTTI_MCP_URL` and `BISCOTTI_OPEN` (the command that opens a `biscotti://` link, `open` by default) are there for testing.
+`BISCOTTI_MCP_URL` and `BISCOTTI_OPEN` (the command that opens a `biscotti://` link, `open` by default) are there for testing. `node scripts/fake-biscotti.ts` is a stand-in for Biscotti's MCP server that prints the two settings to use with it, and `pnpm verify:transcription` runs both engines against stand-ins: a stub `hex` CLI and that fake, through the API and in a browser.
 
 ## Install it (on the Mac with Hex or Biscotti)
 

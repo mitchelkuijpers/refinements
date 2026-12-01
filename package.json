@@ -23,6 +23,7 @@
     "prepack": "pnpm build",
     "typecheck": "effect-tsgo tsc --noEmit",
     "verify:explanations": "node scripts/verify-explanations.ts",
+    "verify:transcription": "node scripts/verify-transcription.ts",
     "lint": "effect-tsgo oxlint --type-aware --deny-warnings",
     "format": "dprint fmt",
     "format:check": "dprint check"
