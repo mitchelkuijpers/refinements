@@ -1,4 +1,4 @@
-import { Config, Context, Effect, FiberMap, Layer, Path } from "effect"
+import { Config, Context, Effect, FiberMap, Layer, Path, Predicate } from "effect"
 import {
   BadRequest,
   ClaudeError,
@@ -20,6 +20,7 @@ import {
   type DecisionStatus,
   type Draft,
   type GrillAsk,
+  isBusy,
   isEarlierRefinement,
   type Language,
   type Question,
@@ -63,7 +64,8 @@ export class Refinements extends Context.Service<Refinements, {
   ) => Effect.Effect<StoredSession, SessionNotFound | BadRequest | NoSpeech | TranscriberError>
   readonly startCapture: (
     id: string,
-    questionId: string | null
+    questionId: string | null,
+    revision: boolean
   ) => Effect.Effect<StoredSession, SessionNotFound | BadRequest | TranscriberError>
   readonly importCapture: (
     id: string,
@@ -80,7 +82,12 @@ export class Refinements extends Context.Service<Refinements, {
     kind: "grilling" | "drafting",
     ask?: GrillAsk
   ) => Effect.Effect<StoredSession, SessionNotFound>
-  readonly saveDraft: (id: string, draft: Draft) => Effect.Effect<StoredSession, SessionNotFound>
+  readonly saveDraft: (id: string, draft: Draft) => Effect.Effect<StoredSession, SessionNotFound | BadRequest>
+  readonly revise: (id: string, instruction: string) => Effect.Effect<StoredSession, SessionNotFound | BadRequest>
+  readonly reviseRecording: (
+    id: string,
+    input: { audio: Uint8Array; mime: string; durationMs: number }
+  ) => Effect.Effect<StoredSession, SessionNotFound | BadRequest | NoSpeech | TranscriberError>
   readonly skip: (id: string, questionId: string) => Effect.Effect<StoredSession, SessionNotFound>
   readonly finishQuestion: (
     id: string,
@@ -132,12 +139,13 @@ export class Refinements extends Context.Service<Refinements, {
           questionId: string | null
           speakers?: ReadonlyArray<string>
           captureId?: string
+          revision?: boolean
         }
       ) {
         const segment: Segment = {
           id: yield* store.newId,
           at: yield* now,
-          kind: said.questionId ? "answer" : "discussion",
+          kind: said.revision ? "revision" : said.questionId ? "answer" : "discussion",
           questionId: said.questionId,
           text: said.text,
           durationMs: said.durationMs,
@@ -150,8 +158,10 @@ export class Refinements extends Context.Service<Refinements, {
       const addSegment = (id: string, text: string, durationMs: number, questionId: string | null) =>
         store.update(id, (session) => withSegment(session, { text, durationMs, questionId }))
 
-      const captureTitle = (session: StoredSession, questionId: string | null) => {
-        const what = questionId === null
+      const captureTitle = (session: StoredSession, questionId: string | null, revision: boolean) => {
+        const what = revision
+          ? "change to the ticket"
+          : questionId === null
           ? "discussion"
           : `answer ${session.questions.findIndex((q) => q.id === questionId) + 1}`
         return `Refinement ${reference(session.issue)} · ${what}`
@@ -275,13 +285,77 @@ export class Refinements extends Context.Service<Refinements, {
           }))
         })
 
+      const revised = (id: string, instruction: string) =>
+        Effect.gen(function*() {
+          const current = yield* store.load(id)
+          const { agentSessionId, output } = yield* claude.revise(current, instruction, appendActivity(id))
+          return yield* store.update(id, (s) => ({
+            ...s,
+            draft: output,
+            draftDecisions: decisionSnapshot(current),
+            agentSessionId,
+            agent: { ...s.agent, status: "idle" as const, activity: [], error: null, startedAt: null }
+          }))
+        })
+
+      const inBackground = <E>(id: string, kind: string, work: Effect.Effect<unknown, E>) =>
+        FiberMap.run(
+          oneAgentRunPerSession,
+          id,
+          work.pipe(
+            Effect.tapCause((cause) => Effect.logError(`The agent failed ${kind}`, cause)),
+            Effect.catchCause((cause) => {
+              const failure = cause.reasons.find((r) => r._tag === "Fail")
+              const message = failure && failure._tag === "Fail" && Predicate.hasProperty(failure.error, "message") &&
+                  Predicate.isString(failure.error.message)
+                ? failure.error.message
+                : "The agent stopped unexpectedly."
+              return store.update(id, (s) => ({
+                ...s,
+                agent: { ...s.agent, status: "failed" as const, activity: [], error: message, startedAt: null }
+              })).pipe(Effect.ignore)
+            })
+          ),
+          { onlyIfMissing: true }
+        )
+
+      const ticketToChange = (session: StoredSession) =>
+        session.publishedAt !== null
+          ? Effect.fail(new BadRequest({ message: "This ticket is already published." }))
+          : session.draft === null
+          ? Effect.fail(new BadRequest({ message: "Write the ticket first." }))
+          : isBusy(session.agent)
+          ? Effect.fail(new BadRequest({ message: "Claude is still working on the ticket." }))
+          : Effect.succeed(session)
+
+      const revise = Effect.fn("Refinements.revise")(function*(
+        id: string,
+        instruction: string,
+        said: { durationMs: number; speakers?: ReadonlyArray<string>; captureId?: string } = { durationMs: 0 }
+      ) {
+        const text = instruction.trim()
+        if (text === "") return yield* new BadRequest({ message: "Say or type what to change first." })
+        yield* ticketToChange(yield* store.load(id))
+        const startedAt = yield* now
+        const started = yield* store.update(id, (s) =>
+          Effect.map(
+            withSegment(s, { ...said, text, questionId: null, revision: true }),
+            (withInstruction): StoredSession => ({
+              ...withInstruction,
+              agent: { ...s.agent, status: "revising", activity: [], error: null, startedAt }
+            })
+          ))
+        yield* inBackground(id, "revising", revised(id, text))
+        return started
+      })
+
       const startAgent = Effect.fn("Refinements.startAgent")(function*(
         id: string,
         kind: "grilling" | "drafting",
         ask: GrillAsk = "next"
       ) {
         const session = yield* store.load(id)
-        if (session.agent.status === "grilling" || session.agent.status === "drafting") return session
+        if (isBusy(session.agent)) return session
         const startedAt = yield* now
         const started = yield* store.update(id, (s) => ({
           ...s,
@@ -297,25 +371,7 @@ export class Refinements extends Context.Service<Refinements, {
           ),
           agent: { ...s.agent, status: kind, activity: [], error: null, startedAt }
         }))
-        const work = kind === "grilling" ? grill(id, ask) : draft(id)
-        yield* FiberMap.run(
-          oneAgentRunPerSession,
-          id,
-          work.pipe(
-            Effect.tapCause((cause) => Effect.logError(`The agent failed ${kind}`, cause)),
-            Effect.catchCause((cause) => {
-              const failure = cause.reasons.find((r) => r._tag === "Fail")
-              const message = failure && failure._tag === "Fail"
-                ? failure.error.message
-                : "The agent stopped unexpectedly."
-              return store.update(id, (s) => ({
-                ...s,
-                agent: { ...s.agent, status: "failed" as const, activity: [], error: message, startedAt: null }
-              })).pipe(Effect.ignore)
-            })
-          ),
-          { onlyIfMissing: true }
-        )
+        yield* inBackground(id, kind, kind === "grilling" ? grill(id, ask) : draft(id))
         return started
       })
 
@@ -365,6 +421,7 @@ export class Refinements extends Context.Service<Refinements, {
         }, { concurrency: "unbounded" }).pipe(Effect.map(({ active: { tracker }, claudeReady, language, status }) => ({
           provider: tracker.provider,
           trackerConfigured: tracker.configured,
+          labels: tracker.labels,
           transcriber: { engine: transcriber.engine, available: status.available, detail: status.detail },
           claudeReady,
           language,
@@ -488,14 +545,15 @@ export class Refinements extends Context.Service<Refinements, {
           return yield* addSegment(id, text, durationMs, questionId)
         }),
 
-        startCapture: Effect.fn("Refinements.startCapture")(function*(id, questionId) {
+        startCapture: Effect.fn("Refinements.startCapture")(function*(id, questionId, revision) {
           if (transcriber.engine !== "biscotti") return yield* recordsHere
           const session = yield* store.load(id)
           if (session.capture) return session
-          if (questionId !== null && !session.questions.some((q) => q.id === questionId)) {
+          if (revision) yield* ticketToChange(session)
+          else if (questionId !== null && !session.questions.some((q) => q.id === questionId)) {
             return yield* new BadRequest({ message: "That question isn't part of this session." })
           }
-          const title = captureTitle(session, questionId)
+          const title = captureTitle(session, revision ? null : questionId, revision)
           const startedAt = yield* now
           yield* transcriber.start(title)
           const captureId = yield* store.newId
@@ -504,7 +562,16 @@ export class Refinements extends Context.Service<Refinements, {
               ? s
               : {
                 ...s,
-                capture: { id: captureId, questionId, title, startedAt, meetingId: null, stage: "starting", detail: "" }
+                capture: {
+                  id: captureId,
+                  questionId: revision ? null : questionId,
+                  ...(revision ? { revision } : {}),
+                  title,
+                  startedAt,
+                  meetingId: null,
+                  stage: "starting",
+                  detail: ""
+                }
               })
         }),
 
@@ -536,6 +603,10 @@ export class Refinements extends Context.Service<Refinements, {
             return yield* new NoSpeech()
           }
           const speakers = [...new Set(outcome.turns.flatMap((turn) => (turn.speaker === null ? [] : [turn.speaker])))]
+          if (capture.revision) {
+            yield* whileStillPending((s) => ({ ...s, capture: null }))
+            return yield* revise(id, text, { durationMs: outcome.durationMs, speakers, captureId: capture.id })
+          }
           return yield* whileStillPending((s) =>
             withSegment({ ...s, capture: null }, {
               text,
@@ -556,7 +627,20 @@ export class Refinements extends Context.Service<Refinements, {
 
         startAgent,
 
-        saveDraft: (id, draft) => store.update(id, (s) => ({ ...s, draft })),
+        saveDraft: Effect.fn("Refinements.saveDraft")(function*(id, draft) {
+          yield* ticketToChange(yield* store.load(id))
+          return yield* store.update(id, (s) => ({ ...s, draft }))
+        }),
+
+        revise: (id, instruction) => revise(id, instruction),
+
+        reviseRecording: Effect.fn("Refinements.reviseRecording")(function*(id, { audio, durationMs, mime }) {
+          if (transcriber.engine !== "hex") return yield* recordsElsewhere
+          yield* ticketToChange(yield* store.load(id))
+          const text = yield* transcriber.transcribe(audio, mime)
+          if (text === "") return yield* new NoSpeech()
+          return yield* revise(id, text, { durationMs })
+        }),
 
         skip: (id, questionId) =>
           store.update(id, (s) =>
@@ -629,7 +713,13 @@ export class Refinements extends Context.Service<Refinements, {
                 "A recording is still on its way from Biscotti. Wait for its transcript, or press “Don't import” first."
             })
           }
+          if (session.publishedAt !== null) {
+            return yield* new BadRequest({ message: "This ticket is already published." })
+          }
           if (!session.draft) return yield* new BadRequest({ message: "Draft the refined ticket first." })
+          if (isBusy(session.agent)) {
+            return yield* new BadRequest({ message: "Claude is still working on the ticket." })
+          }
           const { tracker } = yield* trackers.current
           if (session.issue.provider !== tracker.provider) {
             return yield* new BadRequest({

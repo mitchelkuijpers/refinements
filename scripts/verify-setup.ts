@@ -984,7 +984,7 @@ const verifyBrowserReady = async () => {
     await page.waitForURL(/\/sessions\//, { timeout: 15_000 }).then(() => true, () => false),
     page.url()
   )
-  const record = page.getByRole("button", { name: "Record discussion" })
+  const record = page.getByRole("button", { name: "Start talking" })
   await record.waitFor({ timeout: 15_000 }).catch(() => {})
   await record.click()
   const stop = page.getByRole("button", { name: "Stop recording" })
@@ -1007,13 +1007,13 @@ const verifyBrowserReady = async () => {
   )
   check(
     "…and the session transcribes it as before",
-    await t.seen(".stage .fragment-text", "Heard ", 20_000),
+    await t.seen(".fragments .fragment-text", "Heard ", 20_000),
     await page.locator(".app").innerText().catch(() => "")
   )
   check(
-    "…into the discussion card, marked as just added",
-    (await page.locator(".stage .fragment.fresh .fragment-badge").count()) === 1,
-    await page.locator(".stage .fragments").innerText().catch(() => "")
+    "…into the talk step, marked as just added",
+    (await page.locator(".fragments .fragment.fresh .fragment-badge").count()) === 1,
+    await page.locator(".fragments").innerText().catch(() => "")
   )
   await t.close()
 }

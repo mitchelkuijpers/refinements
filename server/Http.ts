@@ -38,16 +38,24 @@ const SessionsLive = HttpApiBuilder.group(RefinementsApi, "sessions", (handlers)
           durationMs: query.ms,
           questionId: query.question ?? null
         }))
-      .handle("startCapture", ({ params, payload }) => refinements.startCapture(params.id, payload.question))
-      .handle("importCapture", ({ params, query }) => refinements.importCapture(params.id, query.capture))
+      .handle("startCapture", ({ params, payload }) =>
+        refinements.startCapture(params.id, payload.question, payload.revision ?? false))
+      .handle("importCapture", ({ params, query }) =>
+        refinements.importCapture(params.id, query.capture))
       .handle("cancelCapture", ({ params }) => refinements.cancelCapture(params.id))
       .handle("note", ({ params, payload }) => refinements.note(params.id, payload.text, payload.question))
       .handle("grill", ({ params, query }) => refinements.startAgent(params.id, "grilling", query.ask ?? "next"))
       .handle("draft", ({ params }) => refinements.startAgent(params.id, "drafting"))
       .handle("saveDraft", ({ params, payload }) => refinements.saveDraft(params.id, payload))
-      .handle("skip", ({ params }) => refinements.skip(params.id, params.question))
-      .handle("finishQuestion", ({ params }) => refinements.finishQuestion(params.id, params.question))
-      .handle("segment", ({ params, payload }) => refinements.editSegment(params.id, params.segment, payload.text))
+      .handle("revise", ({ params, payload }) => refinements.revise(params.id, payload.instruction))
+      .handle("reviseRecording", ({ params, payload, query }) =>
+        refinements.reviseRecording(params.id, { audio: payload, mime: query.mime, durationMs: query.ms }))
+      .handle("skip", ({ params }) =>
+        refinements.skip(params.id, params.question))
+      .handle("finishQuestion", ({ params }) =>
+        refinements.finishQuestion(params.id, params.question))
+      .handle("segment", ({ params, payload }) =>
+        refinements.editSegment(params.id, params.segment, payload.text))
       .handle("decision", ({ params, payload }) => refinements.updateDecision(params.id, params.decision, payload))
       .handle("language", ({ params, payload }) => refinements.setLanguage(params.id, payload.language))
       .handle("publish", ({ params }) => refinements.publish(params.id))

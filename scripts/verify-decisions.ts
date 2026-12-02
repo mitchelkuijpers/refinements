@@ -61,6 +61,7 @@ const ScriptedClaude = Layer.succeed(
         },
         agentSessionId: undefined
       }),
+    revise: (session) => Effect.succeed({ output: session.draft!, agentSessionId: undefined }),
     triage: () => Effect.succeed({ suggestion: "", issues: [] })
   })
 )

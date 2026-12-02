@@ -282,8 +282,8 @@ await seen(page, "“Add something” goes back to the talk step", ".talk-side .
 await page.getByRole("button", { name: "Back to the checklist" }).click()
 await seen(page, "…and back to the checklist", ".grill-end-title", "Ready to write")
 await page.getByRole("button", { name: "Write the ticket →" }).click()
-await seen(page, "“Write the ticket” starts the draft", ".draft-card, .agent-working")
-await seen(page, "…and the draft arrives", ".draft-card")
+await seen(page, "“Write the ticket” starts the draft", ".ticket, .grill-wait-title")
+await seen(page, "…and the draft arrives", ".ticket")
 const readyDraft = (await api("GET", `/sessions/${a}`)).draft?.description ?? ""
 check("with all items clear, “Open questions” says none", /## Open questions\n- None\./.test(readyDraft), readyDraft)
 
@@ -325,7 +325,7 @@ await second.locator(".asking-ring").hover()
 await second.getByRole("button", { name: "Wrap up" }).click()
 await seen(second, "three open items after round 1", ".grill-end-title", "Three things are still open")
 await second.getByRole("button", { name: "Write the ticket anyway" }).click()
-await seen(second, "“Write the ticket anyway” writes the draft", ".draft-card", undefined, 20_000)
+await seen(second, "“Write the ticket anyway” writes the draft", ".ticket", undefined, 20_000)
 const draft = (await api("GET", `/sessions/${b}`)).draft?.description ?? ""
 await writeFile(`${OUT}/draft-with-open-items.md`, draft)
 const openPart = draft.split("## Open questions")[1]?.split("\n## ")[0] ?? ""

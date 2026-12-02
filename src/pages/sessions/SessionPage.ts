@@ -17,7 +17,6 @@ import {
   hasChecklist,
   isBusy,
   Language,
-  liveDecisions,
   type Question,
   reference,
   replacementOf,
@@ -48,12 +47,15 @@ import { Inline, Markdown } from "../../components/Markdown.ts"
 import { AppRoute } from "../../routes.ts"
 
 const DISCUSSION = "discussion"
-const questionIdOf = (target: string) => (target === DISCUSSION ? null : target)
+const TICKET = "ticket"
+const questionIdOf = (target: string) => (target === DISCUSSION || target === TICKET ? null : target)
 
 const BARS = 48
 const SHOWN_FRAGMENTS = 3
 const PREVIEW_CHARS = 280
 const FRESH_MS = 6000
+const CHANGED_MS = 2600
+const FOR_DECISIONS = "Update the ticket to follow the decisions that changed since it was written."
 
 export const ApiAction = UiSchema.TaggedEnum({
   Grill: { ask: GrillAsk },
@@ -62,7 +64,8 @@ export const ApiAction = UiSchema.TaggedEnum({
   Skip: { questionId: Schema.String },
   ChangeLanguage: { language: Language },
   Publish: {},
-  CancelCapture: { questionId: Schema.NullOr(Schema.String) },
+  Revise: { instruction: Schema.String },
+  CancelCapture: { target: Schema.String },
   AddNote: { text: Schema.String, questionId: Schema.NullOr(Schema.String) },
   UpdateDecision: { decisionId: Schema.String, text: Schema.String, status: DecisionStatus },
   FinishQuestion: { questionId: Schema.String },
@@ -107,14 +110,14 @@ export const SessionPageMessage = UiSchema.TaggedEnum({
   ClickedCancelSegment: {},
   ToggledLanguage: { language: Language },
   ClickedDraft: {},
-  ClickedEditDraft: { draft: Draft },
-  UpdatedDraftTitle: { title: Schema.String },
-  UpdatedDraftBody: { description: Schema.String },
-  ClickedSaveDraft: {},
-  ClickedCancelEdit: {},
+  ClickedEditSection: { section: Schema.NullOr(Schema.Finite) },
+  UpdatedSectionText: { text: Schema.String },
+  SubmittedSection: {},
+  ClickedCancelSection: {},
+  ClickedUpdateForDecisions: {},
+  ToggledProposals: {},
+  ExpiredChanged: {},
   ClickedPublish: {},
-  ClickedConfirmPublish: {},
-  ClickedCancelPublish: {},
   ToggledIssue: { open: Schema.Boolean },
   SucceededRunAction: { action: Schema.String, added: Schema.NullOr(Schema.String) },
   FailedRunAction: { message: Schema.String, target: Schema.NullOr(Schema.String) },
@@ -162,21 +165,25 @@ export class StartRecording extends Command.Service<StartRecording>()("session/S
 }
 
 export class StopAndTranscribe extends Command.Service<StopAndTranscribe>()("session/StopAndTranscribe", {
-  args: { id: Schema.String, questionId: Schema.NullOr(Schema.String) },
+  args: { id: Schema.String, target: Schema.String },
   success: SessionPageMessage,
   invalidates: () => [SessionsTag]
 }) {
   static readonly layer = this.toLayer(Effect.gen(function*() {
     const recorder = yield* Recorder
     const api = yield* Api
-    return ({ id, questionId }) =>
+    return ({ id, target }) =>
       recorder.stop.pipe(
-        Effect.flatMap(({ audio, durationMs }) => api.uploadRecording(id, audio, durationMs, questionId)),
+        Effect.flatMap(({ audio, durationMs }) =>
+          target === TICKET
+            ? api.reviseRecording(id, audio, durationMs)
+            : api.uploadRecording(id, audio, durationMs, questionIdOf(target))
+        ),
         Effect.match({
           onSuccess: (session) =>
-            SessionPageMessage.SucceededTranscribe({ added: questionId === null ? addedDiscussion(session) : null }),
+            SessionPageMessage.SucceededTranscribe({ added: target === DISCUSSION ? addedDiscussion(session) : null }),
           onFailure: (error: ApiError | RecorderError) =>
-            SessionPageMessage.FailedTranscribe({ message: error.message, target: targetOf(questionId) })
+            SessionPageMessage.FailedTranscribe({ message: error.message, target })
         })
       )
   }))
@@ -213,40 +220,39 @@ export class CancelRecording extends Command.Service<CancelRecording>()("session
   }))
 }
 
+const discussionCaptureOf = (session: Session) =>
+  session.capture && session.capture.questionId === null && !session.capture.revision ? session.capture.id : null
+
 export class StartCapture extends Command.Service<StartCapture>()("session/StartCapture", {
-  args: { id: Schema.String, questionId: Schema.NullOr(Schema.String) },
+  args: { id: Schema.String, target: Schema.String },
   success: SessionPageMessage,
   invalidates: () => [SessionsTag]
 }) {
   static readonly layer = this.toLayer(Effect.gen(function*() {
     const api = yield* Api
-    return ({ id, questionId }) =>
-      api.startCapture(id, questionId).pipe(
+    return ({ id, target }) =>
+      api.startCapture(id, questionIdOf(target), target === TICKET).pipe(
         Effect.match({
-          onSuccess: (session) =>
-            SessionPageMessage.SucceededStartCapture({
-              captureId: session.capture && session.capture.questionId === null ? session.capture.id : null
-            }),
-          onFailure: (error: ApiError) =>
-            SessionPageMessage.FailedStartCapture({ message: error.message, target: targetOf(questionId) })
+          onSuccess: (session) => SessionPageMessage.SucceededStartCapture({ captureId: discussionCaptureOf(session) }),
+          onFailure: (error: ApiError) => SessionPageMessage.FailedStartCapture({ message: error.message, target })
         })
       )
   }))
 }
 
 export class ImportCapture extends Command.Service<ImportCapture>()("session/ImportCapture", {
-  args: { id: Schema.String, captureId: Schema.String, questionId: Schema.NullOr(Schema.String) },
+  args: { id: Schema.String, captureId: Schema.String, target: Schema.String },
   success: SessionPageMessage,
   invalidates: () => [SessionsTag]
 }) {
   static readonly layer = this.toLayer(Effect.gen(function*() {
     const api = yield* Api
-    return ({ captureId, id, questionId }) =>
+    return ({ captureId, id, target }) =>
       api.importCapture(id, captureId).pipe(
         Effect.match({
           onSuccess: () => SessionPageMessage.CheckedCapture(),
           onFailure: (error: ApiError) =>
-            SessionPageMessage.FailedCapture({ message: error.message, target: targetOf(questionId), captureId })
+            SessionPageMessage.FailedCapture({ message: error.message, target, captureId })
         })
       )
   }))
@@ -273,6 +279,8 @@ export class RunAction extends Command.Service<RunAction>()("session/RunAction",
           return api.setLanguage(id, action.language)
         case "Publish":
           return api.publish(id)
+        case "Revise":
+          return api.revise(id, action.instruction)
         case "CancelCapture":
           return api.cancelCapture(id)
         case "AddNote":
@@ -296,7 +304,13 @@ export class RunAction extends Command.Service<RunAction>()("session/RunAction",
           onFailure: (error) =>
             SessionPageMessage.FailedRunAction({
               message: error.message,
-              target: action._tag === "AddNote" || action._tag === "CancelCapture" ? targetOf(action.questionId) : null
+              target: action._tag === "AddNote"
+                ? targetOf(action.questionId)
+                : action._tag === "CancelCapture"
+                ? action.target
+                : action._tag === "Revise"
+                ? TICKET
+                : null
             })
         })
       )
@@ -314,8 +328,10 @@ const SessionPageModel = Schema.Struct({
   now: Schema.Finite,
   composing: Schema.NullOr(Schema.String),
   note: Schema.String,
-  editing: Schema.NullOr(Draft),
-  confirmPublish: Schema.Boolean,
+  editingSection: Schema.NullOr(Schema.Struct({ section: Schema.NullOr(Schema.Finite), text: Schema.String })),
+  revisingFrom: Schema.NullOr(Draft),
+  changed: Schema.Array(Schema.String),
+  proposalsOpen: Schema.Boolean,
   issueOpen: Schema.NullOr(Schema.Boolean),
   codeOpen: Schema.Boolean,
   editingSegment: Schema.NullOr(Schema.Struct({ id: Schema.String, text: Schema.String })),
@@ -356,9 +372,7 @@ const SessionPageDef = Html.component({
       onChange: (result) =>
         AsyncResult.isSuccess(result)
           ? SessionPageMessage.ReceivedSession({
-            captureId: result.value.capture && result.value.capture.questionId === null
-              ? result.value.capture.id
-              : null,
+            captureId: discussionCaptureOf(result.value),
             captured: discussionOf(result.value).flatMap((s) =>
               s.captureId === undefined ? [] : [{ segmentId: s.id, captureId: s.captureId }]
             )
@@ -372,13 +386,14 @@ const SessionPageDef = Html.component({
     askedGrill: null,
     finishing: null,
     revealed: null,
+    changed: [],
     fresh: model.fresh.map((m) => ({ ...m, phase: "restored" as const }))
   })
 })
 
 const CHECK_EVERY_MS = 2000
 
-const captureTargetOf = (capture: Capture) => capture.questionId ?? DISCUSSION
+const captureTargetOf = (capture: Capture) => (capture.revision ? TICKET : capture.questionId ?? DISCUSSION)
 
 const run = (id: string, action: ApiAction) => RunAction.make({ id, action })
 
@@ -422,21 +437,20 @@ const waitingForGrill = (model: Model, session: Session) =>
   session.agent.status === "grilling" ||
   (model.askedGrill === session.questions.length && session.agent.status === "idle")
 
-type Screen = "talk" | "wait" | "question" | "end" | "steps"
+type Screen = "talk" | "wait" | "question" | "end" | "steps" | "writing" | "ticket" | "done"
 
 const screenOf = (model: Model, session: Session): Screen => {
+  if (session.publishedAt !== null) return "done"
+  if (session.draft !== null) return "ticket"
+  if (session.agent.status === "drafting") return "writing"
   if (!grillEverStarted(model, session) || model.talkMore) return "talk"
   if (waitingForGrill(model, session)) return "wait"
   if (currentQuestion(session) !== undefined && !model.wrapUp) return "question"
-  if (
-    session.agent.status === "drafting" || session.agent.status === "failed" || session.draft !== null ||
-    (session.questions.length === 0 && !hasChecklist(session))
-  ) return "steps"
+  if (session.agent.status === "failed" || (session.questions.length === 0 && !hasChecklist(session))) return "steps"
   return "end"
 }
 
-const stageShown = (model: Model, session: Session) =>
-  currentQuestion(session) === undefined && !(session.publishedAt !== null && model.editing === null)
+const writingFirstDraft = (session: Session) => session.agent.status === "drafting" && session.draft === null
 
 const errorOf = (model: Model, session: Session) => {
   const error = model.error
@@ -468,8 +482,7 @@ const startCapture = (target: string) =>
   SessionPageDef.update(($) => {
     const session = sessionOf($)
     if (session === null || session.capture || $.model.starting !== null) return $.model
-    return $.evolve({ starting: target, error: null })
-      .run(StartCapture.make({ id: $.props.id, questionId: questionIdOf(target) }))
+    return $.evolve({ starting: target, error: null }).run(StartCapture.make({ id: $.props.id, target }))
   })
 
 const record = (target: string) =>
@@ -508,9 +521,22 @@ const grill = (ask: GrillAsk) =>
 const stopRecording = SessionPageDef.update(($) => {
   const recording = $.model.recording
   if (recording === null || !recording.live) return $.model
-  return $.evolve({ recording: null, transcribing: recording.target })
-    .run(StopAndTranscribe.make({ id: $.props.id, questionId: questionIdOf(recording.target) }))
+  return $.evolve({
+    recording: null,
+    transcribing: recording.target,
+    revisingFrom: recording.target === TICKET ? sessionOf($)?.draft ?? null : $.model.revisingFrom
+  }).run(StopAndTranscribe.make({ id: $.props.id, target: recording.target }))
 })
+
+const revise = (instruction: string) =>
+  SessionPageDef.update(($) => {
+    const session = sessionOf($)
+    if (session === null || session.draft === null || isBusy(session.agent) || instruction.trim() === "") {
+      return $.model
+    }
+    return $.evolve({ error: null, revisingFrom: session.draft, changed: [], composing: null, note: "" })
+      .run(run($.props.id, ApiAction.Revise({ instruction: instruction.trim() })))
+  })
 
 const view = SessionPageDef.view((h, model) =>
   AsyncResult.match(h.queries.session, {
@@ -528,15 +554,17 @@ const SessionView = SessionPageDef.fragment((h, model: Model, session: Session) 
   const screen = screenOf(model, session)
   const current = currentQuestion(session)
   const error = errorOf(model, session)
-  const inlineError = error?.target === DISCUSSION && (screen === "talk" || stageShown(model, session))
+  const inlineError = (error?.target === DISCUSSION && (screen === "talk" || screen === "steps")) ||
+    (error?.target === TICKET && screen === "ticket")
   return h.div.class(
     "session",
     screen === "talk" && "talk",
-    (screen === "wait" || screen === "end") && "waiting",
-    screen === "question" && "asking"
+    (screen === "wait" || screen === "end" || screen === "writing" || screen === "done") && "waiting",
+    screen === "question" && "asking",
+    screen === "ticket" && "ticketing"
   ).onMount(
     ListenForKeys({
-      enabled: model.composing === null && model.editing === null && model.editingDecision === null &&
+      enabled: model.composing === null && model.editingSection === null && model.editingDecision === null &&
         model.editingSegment === null
     }).pipe(Mount.map((key) => key === "space" ? SessionPageMessage.PressedSpace() : SessionPageMessage.PressedEnter()))
   ).children(
@@ -574,8 +602,12 @@ const SessionView = SessionPageDef.fragment((h, model: Model, session: Session) 
       ),
     screen === "talk"
       ? TalkStep(h, model, session, inlineError ? error.message : null)
-      : screen === "wait"
+      : screen === "wait" || screen === "writing"
       ? GrillWait(h, model, session)
+      : screen === "ticket" && session.draft !== null
+      ? TicketScreen(h, model, session, session.draft, inlineError ? error.message : null)
+      : screen === "done"
+      ? TicketDone(h, session)
       : screen === "question" && current !== undefined
       ? QuestionScreen(h, model, session, current)
       : screen === "end"
@@ -597,7 +629,9 @@ const IssueLink = SessionPageDef.fragment((h, session: Session, label: string) =
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
 
 const elapsedOf = (model: Model, session: Session) => {
-  const startedAt = session.agent.status === "grilling" ? session.agent.startedAt ?? null : null
+  const startedAt = session.agent.status === "grilling" || session.agent.status === "drafting"
+    ? session.agent.startedAt ?? null
+    : null
   if (startedAt === null) return model.askedGrill === null ? "" : duration(0)
   return model.now === 0 ? "" : duration(Math.max(0, model.now - new Date(startedAt).getTime()))
 }
@@ -615,7 +649,11 @@ const GrillWait = SessionPageDef.fragment((h, model: Model, session: Session) =>
       h.p.class("grill-wait-issue").children("Refining ", h.strong(session.issue.title)),
       h.div.class("grill-wait-spinner").attr("aria-hidden", "true"),
       h.h1.class("grill-wait-title").children(
-        session.questions.length === 0 ? "Claude is reading the code" : "Claude is digging into your answers"
+        writingFirstDraft(session)
+          ? "Claude is writing the ticket"
+          : session.questions.length === 0
+          ? "Claude is reading the code"
+          : "Claude is digging into your answers"
       ),
       h.p.class("grill-wait-status").attr("aria-live", "polite").children(
         previous !== undefined && previous !== latest &&
@@ -740,7 +778,7 @@ const GrillSteps = SessionPageDef.fragment((h, model: Model, session: Session, i
           )
         )
       ),
-      DraftSection(h, model, session, isBusy(session.agent))
+      DraftPrompt(h, session, isBusy(session.agent) || recordingBusy(model, session))
     )
   )
 })
@@ -957,7 +995,9 @@ const TranscriptItem = SessionPageDef.fragment((h, session: Session, segment: Se
   const question = segment.questionId ? session.questions.find((q) => q.id === segment.questionId) : undefined
   return h.li.key(segment.id).class("timeline-item", segment.kind).children(
     h.div.class("timeline-meta").children(
-      h.span.class("kind").children(segment.kind === "answer" ? "Answer" : "Discussion"),
+      h.span.class("kind").children(
+        segment.kind === "answer" ? "Answer" : segment.kind === "revision" ? "Change to the ticket" : "Discussion"
+      ),
       h.span.class("muted").children(
         relativeTime(segment.at),
         segment.durationMs > 0 ? ` · ${duration(segment.durationMs)}` : ""
@@ -1109,7 +1149,14 @@ const Recorder_ = SessionPageDef.fragment((
   )
 })
 
-const NoteComposer = SessionPageDef.fragment((h, model: Model, target: string, placeholder: string) =>
+const NoteComposer = SessionPageDef.fragment((
+  h,
+  model: Model,
+  target: string,
+  placeholder: string,
+  submit: string = "Add",
+  primary: boolean = true
+) =>
   model.composing === target
     ? h.form.class("note-composer").on("submit", SessionPageMessage.SubmittedNote()).children(
       h.textarea.attrs({ rows: "3", placeholder, "aria-label": placeholder }).value(model.note)
@@ -1124,7 +1171,8 @@ const NoteComposer = SessionPageDef.fragment((h, model: Model, target: string, p
       h.div.class("note-actions").children(
         h.button.class("button small").attr("type", "button").on("click", SessionPageMessage.ClickedCancelNote())
           .children("Cancel"),
-        h.button.class("button small primary").attr("type", "submit").disabled(model.note.trim() === "").children("Add")
+        h.button.class("button small", primary && "primary").attr("type", "submit").disabled(model.note.trim() === "")
+          .children(submit)
       )
     )
     : null
@@ -1241,22 +1289,6 @@ const FragmentItem = SessionPageDef.fragment((h, model: Model, segment: Segment,
         )
   )
 })
-
-const AgentWorking = SessionPageDef.fragment((h, title: string, activity: ReadonlyArray<string>) =>
-  h.div.class("card agent-working").attr("aria-live", "polite").children(
-    h.div.class("agent-orb").attr("aria-hidden", "true"),
-    h.div.children(
-      h.strong(title),
-      h.ul.class("activity").children(
-        activity.length === 0
-          ? h.li.class("muted").children("Getting started…")
-          : activity.slice(-4).map((line, index, all) =>
-            h.li.key(`${line}-${index}`).class(index === all.length - 1 && "current").children(line)
-          )
-      )
-    )
-  )
-)
 
 const GrillPrompt = SessionPageDef.fragment((h, session: Session, openCount: number, recording: boolean) => {
   const started = session.questions.length > 0
@@ -1454,7 +1486,7 @@ const CodePlaces = SessionPageDef.fragment((h, session: Session, question: Quest
   )
 ])
 
-const FocusAtEnd = Mount.make("FocusAtEnd", {}, (node: HTMLTextAreaElement) =>
+const FocusAtEnd = Mount.make("FocusAtEnd", {}, (node: HTMLTextAreaElement | HTMLInputElement) =>
   Effect.sync(() => {
     node.focus()
     node.setSelectionRange(node.value.length, node.value.length)
@@ -1528,135 +1560,276 @@ const AnswerControls = SessionPageDef.fragment((
   ]
 })
 
-const DraftSection = SessionPageDef.fragment((h, model: Model, session: Session, busy: boolean) => {
-  const drafting = session.agent.status === "drafting"
-  const canDraft = session.transcript.length > 0
-  const draftChanges = draftDecisionChanges(session)
-  return h.section.class("draft").children(
-    session.publishedAt !== null && model.editing === null &&
-      h.div.class("published").children(
-        h.span.class("published-check").attr("aria-hidden", "true").children("✓"),
-        h.h2.class("published-title").children(`#${session.issue.iid} is refined`),
-        h.p.class("published-sub").children(
-          `Updated in ${providerName(session.issue.provider)}, with the decisions and transcript as a comment.`
-        ),
-        h.a.class("button primary large").attr(
-          "href",
-          AppRoute.Repo.href({ params: { "*": session.issue.projectPath } })
-        )
-          .children("Next ticket")
-      ),
+const DraftPrompt = SessionPageDef.fragment((h, session: Session, busy: boolean) =>
+  h.section.class("draft").children(
     h.div.class("section-head").children(
-      h.h2.class("section-title").children("Refined ticket"),
-      session.publishedAt !== null &&
-        h.span.class("pill pill-ok").children(`Published ${relativeTime(session.publishedAt)}`)
+      h.h2.class("section-title").children("Refined ticket")
     ),
-    drafting
-      ? AgentWorking(h, "Claude is writing the ticket…", session.agent.activity)
-      : session.draft === null
-      ? h.div.class("card grill-prompt").children(
-        h.div.children(
-          h.strong("Turn the conversation into a ticket."),
-          h.p.class("muted small").children(
-            `Written in ${
-              session.language === "nl" ? "Dutch" : "English"
-            }, with scope, acceptance criteria and technical notes.`
-          )
-        ),
-        h.button.class("button").attr("type", "button").disabled(!canDraft || busy)
-          .on("click", SessionPageMessage.ClickedDraft()).children("Write the ticket")
-      )
-      : model.editing !== null
-      ? DraftEditor(h, model.editing)
-      : h.article.class("card draft-card").children(
-        draftChanges > 0 &&
-          h.div.class("banner warn").attr("role", "status").children(
-            h.span(
-              `Decisions changed since this ticket was written (${draftChanges} ${
-                draftChanges === 1 ? "change" : "changes"
-              }). Rewrite it, or publish anyway if you already fixed the description.`
-            ),
-            h.button.class("button small").attr("type", "button").disabled(busy)
-              .on("click", SessionPageMessage.ClickedDraft()).children("Rewrite")
-          ),
-        h.h3.class("draft-title").children(session.draft.title),
-        Markdown(h, session.draft.description),
-        h.div.class("draft-actions").children(
-          h.button.class("button").attr("type", "button").on(
-            "click",
-            SessionPageMessage.ClickedEditDraft({ draft: session.draft })
-          )
-            .children("Edit"),
-          h.button.class("button").attr("type", "button").disabled(busy).on("click", SessionPageMessage.ClickedDraft())
-            .children(
-              "Rewrite"
-            ),
-          h.span.class("spacer"),
-          model.confirmPublish
-            ? h.div.class("confirm").children(
-              h.span.class("small").children(
-                `Replace the issue description on ${providerName(session.issue.provider)}?`
-              ),
-              h.button.class("button small").attr("type", "button").on(
-                "click",
-                SessionPageMessage.ClickedCancelPublish()
-              ).children(
-                "Cancel"
-              ),
-              h.button.class("button small primary").attr("type", "button").disabled(h.isRunning(RunAction))
-                .on("click", SessionPageMessage.ClickedConfirmPublish()).children("Publish")
-            )
-            : h.button.class("button primary").attr("type", "button").on("click", SessionPageMessage.ClickedPublish())
-              .children(
-                session.publishedAt === null ? `Publish to ${providerName(session.issue.provider)}` : "Publish again"
-              )
-        ),
-        model.confirmPublish && PublishReview(h, session, draftChanges),
+    h.div.class("card grill-prompt").children(
+      h.div.children(
+        h.strong("Turn the conversation into a ticket."),
         h.p.class("muted small").children(
-          "Publishing replaces the issue's title and description, adds the decisions and the full transcript as a comment and moves it to ready-for-development."
+          `Written in ${
+            session.language === "nl" ? "Dutch" : "English"
+          }, with scope, acceptance criteria and technical notes.`
         )
-      )
-  )
-})
-
-const PublishReview = SessionPageDef.fragment((h, session: Session, draftChanges: number) => {
-  const decisions = liveDecisions(session)
-  const proposed = decisionsOf(session).filter((d) => d.status === "proposed").length
-  return h.div.class("publish-review").children(
-    h.p.class("eyebrow").children(
-      decisions.length === 0 ? "No decisions to publish" : `Publish these ${decisions.length} decisions`
-    ),
-    decisions.length === 0
-      ? h.p.class("muted small").children("The comment only gets the questions, answers and discussion.")
-      : h.ol.children(decisions.map((d) => h.li.key(d.id).children(d.text))),
-    proposed > 0 &&
-      h.p.class("muted small").children(
-        `${proposed} ${proposed === 1 ? "proposal" : "proposals"} from comments ${
-          proposed === 1 ? "isn't" : "aren't"
-        } confirmed and ${proposed === 1 ? "stays" : "stay"} out.`
       ),
-    draftChanges > 0 &&
-      h.p.class("small publish-review-warn").children(
-        "The description was written before the latest decision changes."
-      ),
-    h.p.class("muted small").children("Remove a wrong one in the Decisions panel before you publish.")
-  )
-})
-
-const DraftEditor = SessionPageDef.fragment((h, draft: Draft) =>
-  h.form.class("card draft-editor").on("submit", SessionPageMessage.ClickedSaveDraft()).children(
-    h.input.class("draft-title-input").attrs({ type: "text", "aria-label": "Title" }).value(draft.title)
-      .on("input", ({ value }) => SessionPageMessage.UpdatedDraftTitle({ title: value })),
-    h.textarea.class("draft-body-input").attrs({ rows: "22", "aria-label": "Description", spellcheck: "true" })
-      .value(draft.description).on("input", ({ value }) => SessionPageMessage.UpdatedDraftBody({ description: value })),
-    h.div.class("draft-actions").children(
-      h.button.class("button").attr("type", "button").on("click", SessionPageMessage.ClickedCancelEdit()).children(
-        "Cancel"
-      ),
-      h.button.class("button primary").attr("type", "submit").children("Save")
+      h.button.class("button").attr("type", "button").disabled(session.transcript.length === 0 || busy)
+        .on("click", SessionPageMessage.ClickedDraft()).children("Write the ticket")
     )
   )
 )
+
+interface TicketSection {
+  readonly heading: string | null
+  readonly raw: string
+  readonly body: string
+}
+
+const sectionsOf = (description: string): ReadonlyArray<TicketSection> => {
+  const chunks: Array<{ heading: string | null; lines: Array<string> }> = []
+  let inCode = false
+  for (const line of description.replace(/\r\n/g, "\n").split("\n")) {
+    if (/^\s*```/.test(line)) inCode = !inCode
+    const heading = inCode ? null : line.match(/^##\s+(.+?)\s*#*\s*$/)
+    const last = chunks.at(-1)
+    if (heading) chunks.push({ heading: heading[1]!, lines: [line] })
+    else if (last === undefined) chunks.push({ heading: null, lines: [line] })
+    else last.lines.push(line)
+  }
+  return chunks
+    .map((c) => ({
+      heading: c.heading,
+      raw: c.lines.join("\n"),
+      body: (c.heading === null ? c.lines : c.lines.slice(1)).join("\n").trim()
+    }))
+    .filter((section) => section.heading !== null || section.body !== "")
+}
+
+const withSection = (description: string, index: number, body: string) =>
+  sectionsOf(description).map((section, at) => {
+    if (at !== index) return section.raw
+    const [first = "", ...rest] = section.raw.split("\n")
+    const head = section.heading === null ? "" : `${first}\n`
+    const trailing = (section.heading === null ? section.raw : rest.join("\n")).match(/\n*$/)?.[0] ?? ""
+    return `${head}${body.trim()}${trailing}`
+  }).join("\n")
+
+const TITLE = "title"
+const sectionKey = (section: TicketSection) => `section:${section.heading ?? ""}`
+
+const changedParts = (before: Draft, after: Draft) => {
+  const old = new Map(sectionsOf(before.description).map((section) => [sectionKey(section), section.body]))
+  return [
+    ...(before.title.trim() === after.title.trim() ? [] : [TITLE]),
+    ...sectionsOf(after.description).filter((section) => old.get(sectionKey(section)) !== section.body).map(
+      sectionKey
+    )
+  ]
+}
+
+const ticketLocked = (model: Model, session: Session) => isBusy(session.agent) || recordingBusy(model, session)
+
+const TicketScreen = SessionPageDef.fragment((
+  h,
+  model: Model,
+  session: Session,
+  draft: Draft,
+  inlineError: string | null
+) => {
+  const locked = ticketLocked(model, session)
+  return h.div.class("ticket-grid").children(
+    h.article.class("ticket").children(
+      h.div.class("talk-crumbs").children(
+        h.span.children(BackLink(h, session), " · ", IssueLink(h, session, `#${session.issue.iid}`))
+      ),
+      h.p.class("ticket-eyebrow").children("The refined ticket"),
+      TicketTitle(h, model, draft, locked),
+      sectionsOf(draft.description).map((section, index) => TicketPart(h, model, section, index, locked))
+    ),
+    TicketSide(h, model, session, inlineError)
+  )
+})
+
+const sectionKeys =
+  (submit: ReturnType<typeof SessionPageMessage.SubmittedSection>) =>
+  ({ ctrl, key, meta }: { ctrl: boolean; key: string; meta: boolean }) =>
+    (ctrl || meta) && key === "Enter"
+      ? submit
+      : key === "Escape"
+      ? SessionPageMessage.ClickedCancelSection()
+      : undefined
+
+const SectionActions = SessionPageDef.fragment((h, saveable: boolean) =>
+  h.div.class("ticket-edit-actions").children(
+    h.button.class("link").attr("type", "button").on("click", SessionPageMessage.ClickedCancelSection())
+      .children("Cancel"),
+    h.button.class("button small").attr("type", "submit").disabled(!saveable).children("Save")
+  )
+)
+
+const TicketTitle = SessionPageDef.fragment((h, model: Model, draft: Draft, locked: boolean) => {
+  const editing = model.editingSection !== null && model.editingSection.section === null ? model.editingSection : null
+  if (editing !== null) {
+    return h.form.class("ticket-title-edit").on("submit", SessionPageMessage.SubmittedSection()).children(
+      h.input.class("ticket-title-input").attrs({ type: "text", "aria-label": "Title" }).value(editing.text)
+        .onMount(FocusAtEnd())
+        .on("input", ({ value }) => SessionPageMessage.UpdatedSectionText({ text: value }))
+        .on("keydown", sectionKeys(SessionPageMessage.SubmittedSection()), { preventDefault: true }),
+      SectionActions(h, editing.text.trim() !== "")
+    )
+  }
+  const edit = SessionPageMessage.ClickedEditSection({ section: null })
+  return h.div.class("ticket-heading", !locked && "editable", model.changed.includes(TITLE) && "changed")
+    .on("click", () => (locked ? undefined : edit)).children(
+      h.h1.class("ticket-title").children(draft.title),
+      !locked &&
+        h.button.class("ticket-pen").attrs({ type: "button", "aria-label": "Edit the title" }).on("click", edit)
+          .children("✎")
+    )
+})
+
+const TicketPart = SessionPageDef.fragment((
+  h,
+  model: Model,
+  section: TicketSection,
+  index: number,
+  locked: boolean
+) => {
+  const key = `${index}:${section.heading ?? ""}`
+  const editing = model.editingSection?.section === index ? model.editingSection : null
+  const heading = section.heading !== null && h.h2.class("ticket-section-title").children(Inline(h, section.heading))
+  if (editing !== null) {
+    return h.form.key(key).class("ticket-section", "editing").on("submit", SessionPageMessage.SubmittedSection())
+      .children(
+        heading,
+        h.textarea.attrs({
+          rows: String(Math.min(18, Math.max(4, editing.text.split("\n").length + 1))),
+          "aria-label": section.heading === null ? "Introduction" : `Edit ${section.heading}`,
+          spellcheck: "true"
+        }).value(editing.text)
+          .onMount(FocusAtEnd())
+          .on("input", ({ value }) => SessionPageMessage.UpdatedSectionText({ text: value }))
+          .on("keydown", sectionKeys(SessionPageMessage.SubmittedSection()), { preventDefault: true }),
+        SectionActions(h, true)
+      )
+  }
+  const edit = SessionPageMessage.ClickedEditSection({ section: index })
+  return h.section.key(key).class(
+    "ticket-section",
+    !locked && "editable",
+    model.changed.includes(sectionKey(section)) && "changed"
+  ).on("click", () => (locked ? undefined : edit)).children(
+    heading,
+    section.body === "" ? h.p.class("muted").children("Empty.") : Markdown(h, section.body),
+    !locked &&
+      h.button.class("ticket-pen").attrs({
+        type: "button",
+        "aria-label": section.heading === null ? "Edit the introduction" : `Edit ${section.heading}`
+      }).on("click", edit).children("✎")
+  )
+})
+
+const TicketSide = SessionPageDef.fragment((h, model: Model, session: Session, inlineError: string | null) => {
+  const provider = providerName(session.issue.provider)
+  const labels = AsyncResult.isSuccess(h.queries.config)
+    ? h.queries.config.value.labels
+    : { toRefine: "ready-for-refinement", refined: "ready-for-development" }
+  const locked = ticketLocked(model, session)
+  const proposed = decisionsOf(session).filter((d) => d.status === "proposed")
+  const changes = draftDecisionChanges(session)
+  const one = proposed.length === 1
+  return h.aside.class("ticket-side").attr("aria-label", "Publish the ticket").children(
+    h.ul.class("ticket-what").children(
+      h.li("Replaces the issue's title and description"),
+      h.li("Adds the decisions and the full transcript as a comment"),
+      h.li(`Moves it from ${labels.toRefine} to ${labels.refined}`)
+    ),
+    (changes > 0 || proposed.length > 0) &&
+      h.div.class("ticket-notes").children(
+        changes > 0 &&
+          h.p.class("ticket-note").children(
+            "Decisions changed since this ticket was written. ",
+            h.button.class("link").attr("type", "button").disabled(locked)
+              .on("click", SessionPageMessage.ClickedUpdateForDecisions()).children("Ask Claude to update it")
+          ),
+        proposed.length > 0 &&
+          h.p.class("ticket-note").children(
+            `${proposed.length} ${one ? "proposal" : "proposals"} from comments ${
+              one ? "stays" : "stay"
+            } out of the comment until you confirm ${one ? "it" : "them"}. `,
+            h.button.class("link").attrs({
+              type: "button",
+              "aria-expanded": model.proposalsOpen ? "true" : "false",
+              "aria-controls": "ticket-proposals"
+            }).on("click", SessionPageMessage.ToggledProposals()).children(model.proposalsOpen ? "Hide" : "Review")
+          ),
+        proposed.length > 0 && model.proposalsOpen &&
+          h.ol.class("decision-list ticket-proposals").attr("id", "ticket-proposals").children(
+            proposed.map((d) => DecisionItem(h, model, session, d))
+          )
+      ),
+    h.button.class("button primary large ticket-publish").attr("type", "button")
+      .disabled(locked || model.editingSection !== null || h.isRunning(RunAction))
+      .on("click", SessionPageMessage.ClickedPublish()).children(`Publish to ${provider}`),
+    TicketChange(h, model, session, inlineError)
+  )
+})
+
+const TicketChange = SessionPageDef.fragment((h, model: Model, session: Session, inlineError: string | null) => {
+  if (session.agent.status === "revising") {
+    const asked = session.transcript.findLast((s) => s.kind === "revision")
+    return h.div.class("ticket-change", "revising").attr("aria-live", "polite").children(
+      h.strong("Claude is revising the ticket"),
+      asked !== undefined && h.blockquote.class("ticket-asked").children(SegmentText(h, asked, "ticket-asked-text")),
+      h.div.class("ticket-change-row").children(
+        h.span.class("ticket-spinner").attr("aria-hidden", "true"),
+        h.span.class("ticket-change-status").children(
+          session.agent.activity.at(-1) ?? "Only what you asked for changes"
+        )
+      )
+    )
+  }
+  const capture = session.capture ?? null
+  const busy = model.recording?.target === TICKET || model.transcribing === TICKET || model.starting === TICKET ||
+    (capture !== null && captureTargetOf(capture) === TICKET)
+  const ready = engineOf(h) !== null && !recordingBusy(model, session) && model.editingSection === null
+  return h.div.class("ticket-change").children(
+    h.strong("Tell Claude what to change"),
+    inlineError !== null && RecorderAlert(h, inlineError),
+    busy
+      ? Recorder_(h, model, session, TICKET, "Tell Claude what to change", true)
+      : model.composing === TICKET
+      ? NoteComposer(h, model, TICKET, "For example: the session list is a follow-up", "Send", false)
+      : [
+        h.p.class("ticket-change-hint").children(
+          "Say what's off, and Claude revises only that part. Or click a section to edit it yourself."
+        ),
+        h.div.class("ticket-change-row").children(
+          h.button.class("record-button quiet").attrs({ type: "button", "aria-label": "Tell Claude what to change" })
+            .disabled(!ready).on("click", SessionPageMessage.ClickedRecord({ target: TICKET })).children(MicIcon(h)),
+          h.kbd.class("key").children("space"),
+          h.button.class("link").attr("type", "button").disabled(model.editingSection !== null)
+            .on("click", SessionPageMessage.ClickedType({ target: TICKET })).children("type instead")
+        )
+      ]
+  )
+})
+
+const TicketDone = SessionPageDef.fragment((h, session: Session) => {
+  const provider = providerName(session.issue.provider)
+  return h.div.class("ticket-done").children(
+    h.span.class("ticket-done-check").attr("aria-hidden", "true").children("✓"),
+    h.h1.class("ticket-done-title").children(`#${session.issue.iid} is refined`),
+    h.p.class("ticket-done-sub").children(
+      `Published to ${provider}, with the decisions and transcript as a comment.`
+    ),
+    h.a.class("button primary large").attr("href", AppRoute.Repo.href({ params: { "*": session.issue.projectPath } }))
+      .children("Next ticket →"),
+    h.a.class("link ticket-done-view").attrs({ href: session.issue.webUrl, target: "_blank", rel: "noreferrer" })
+      .children(`View on ${provider} ↗`)
+  )
+})
 
 const CONTROLS =
   "button, a[href], input, textarea, select, summary, iframe, [contenteditable]:not([contenteditable='false']), [role=button], [role=link], [role=radio], [role=checkbox], [role=switch], [role=tab], [role=menuitem], [role=option], [role=textbox]"
@@ -1708,8 +1881,10 @@ export const SessionPageNoDeps = SessionPageDef.make({
     now: 0,
     composing: null,
     note: "",
-    editing: null,
-    confirmPublish: false,
+    editingSection: null,
+    revisingFrom: null,
+    changed: [],
+    proposalsOpen: false,
     issueOpen: null,
     codeOpen: rememberedCodeOpen(),
     editingSegment: null,
@@ -1754,7 +1929,7 @@ export const SessionPageNoDeps = SessionPageDef.make({
       return !capture || $.model.checking || now - $.model.checkedAt < CHECK_EVERY_MS
         ? $.evolve({ now })
         : $.evolve({ now, checking: true, checkedAt: now }).run(
-          ImportCapture.make({ id: $.props.id, captureId: capture.id, questionId: capture.questionId })
+          ImportCapture.make({ id: $.props.id, captureId: capture.id, target: captureTargetOf(capture) })
         )
     },
     TickedGrill: ($, { now }) => $.evolve({ now }),
@@ -1773,13 +1948,15 @@ export const SessionPageNoDeps = SessionPageDef.make({
             captureId: null
           }
           : null
-      }).run(run($.props.id, ApiAction.CancelCapture({ questionId: capture.questionId })))
+      }).run(run($.props.id, ApiAction.CancelCapture({ target: captureTargetOf(capture) })))
     },
     ClickedType: ($, { target }) => $.evolve({ composing: target, note: "", fragmentsOpen: false }),
     UpdatedNote: ($, { text }) => $.evolve({ note: text }),
     SubmittedNote: ($) =>
       $.model.composing === null || $.model.note.trim() === ""
         ? $.model
+        : $.model.composing === TICKET
+        ? $.combine(revise($.model.note))
         : $.evolve({ composing: null, note: "" }).run(
           run($.props.id, ApiAction.AddNote({ text: $.model.note.trim(), questionId: questionIdOf($.model.composing) }))
         ),
@@ -1825,21 +2002,43 @@ export const SessionPageNoDeps = SessionPageDef.make({
     ClickedDraft: ($) => {
       const session = sessionOf($)
       if (session !== null && recordingBusy($.model, session)) return $.model
-      return $.evolve({ error: null, editing: null }).run(run($.props.id, ApiAction.Draft()))
+      return $.evolve({ error: null }).run(run($.props.id, ApiAction.Draft()))
     },
-    ClickedEditDraft: ($, { draft }) => $.evolve({ editing: draft, confirmPublish: false }),
-    UpdatedDraftTitle: ($, { title }) =>
-      $.evolve({ editing: (d) => (d === null ? null : { title, description: d.description }) }),
-    UpdatedDraftBody: ($, { description }) =>
-      $.evolve({ editing: (d) => (d === null ? null : { title: d.title, description }) }),
-    ClickedSaveDraft: ($) =>
-      $.model.editing === null
-        ? $.model
-        : $.evolve({ editing: null }).run(run($.props.id, ApiAction.SaveDraft({ draft: $.model.editing }))),
-    ClickedCancelEdit: ($) => $.evolve({ editing: null }),
-    ClickedPublish: ($) => $.evolve({ confirmPublish: true }),
-    ClickedConfirmPublish: ($) => $.evolve({ confirmPublish: false }).run(run($.props.id, ApiAction.Publish())),
-    ClickedCancelPublish: ($) => $.evolve({ confirmPublish: false }),
+    ClickedEditSection: ($, { section }) => {
+      const session = sessionOf($)
+      const draft = session?.draft ?? null
+      if (session === null || draft === null || ticketLocked($.model, session)) return $.model
+      if ($.model.editingSection !== null && $.model.editingSection.section === section) return $.model
+      const text = section === null ? draft.title : sectionsOf(draft.description)[section]?.body
+      if (text === undefined) return $.model
+      return $.evolve({ editingSection: { section, text }, composing: null, error: null })
+    },
+    UpdatedSectionText: ($, { text }) =>
+      $.evolve({ editingSection: (e) => (e === null ? null : { section: e.section, text }) }),
+    SubmittedSection: ($) => {
+      const editing = $.model.editingSection
+      const draft = sessionOf($)?.draft ?? null
+      if (editing === null || draft === null) return $.model
+      if (editing.section === null && editing.text.trim() === "") return $.model
+      const next = editing.section === null
+        ? { title: editing.text.trim(), description: draft.description }
+        : { title: draft.title, description: withSection(draft.description, editing.section, editing.text) }
+      const same = next.title === draft.title && next.description === draft.description
+      return same
+        ? $.evolve({ editingSection: null })
+        : $.evolve({ editingSection: null }).run(run($.props.id, ApiAction.SaveDraft({ draft: next })))
+    },
+    ClickedCancelSection: ($) => $.evolve({ editingSection: null }),
+    ClickedUpdateForDecisions: ($) => $.combine(revise(FOR_DECISIONS)),
+    ToggledProposals: ($) => $.evolve({ proposalsOpen: (open) => !open }),
+    ExpiredChanged: ($) => $.evolve({ changed: [] }),
+    ClickedPublish: ($) => {
+      const session = sessionOf($)
+      if (
+        session === null || session.draft === null || ticketLocked($.model, session) || $.model.editingSection !== null
+      ) return $.model
+      return $.evolve({ error: null }).run(run($.props.id, ApiAction.Publish()))
+    },
     ToggledIssue: ($, { open }) => $.evolve({ issueOpen: open }),
     ClickedDecisionStatus: ($, { decisionId, status }) => {
       const session = sessionOf($)
@@ -1899,8 +2098,15 @@ export const SessionPageNoDeps = SessionPageDef.make({
       const session = sessionOf($)
       const asked = $.model.askedGrill
       const finishing = $.model.finishing
+      const revising = session?.agent.status === "revising"
+      const from = $.model.revisingFrom
+      const settledRevision = session !== null && !revising && from !== null
       return $.evolve({
         sawSession: true,
+        revisingFrom: revising && from === null ? session.draft : settledRevision ? null : from,
+        changed: settledRevision && session.draft !== null && session.agent.status !== "failed"
+          ? changedParts(from, session.draft)
+          : $.model.changed,
         finishing: finishing !== null && session?.questions.find((q) => q.id === finishing)?.status === "open"
           ? finishing
           : null,
@@ -1919,13 +2125,18 @@ export const SessionPageNoDeps = SessionPageDef.make({
     PressedSpace: ($) => {
       const session = sessionOf($)
       if (
-        session === null || $.model.composing !== null || $.model.editing !== null || $.model.editingDecision !== null
+        session === null || $.model.composing !== null || $.model.editingSection !== null ||
+        $.model.editingDecision !== null
       ) {
         return $.model
       }
       if ($.model.recording !== null) return $.combine(stopRecording)
       const screen = screenOf($.model, session)
-      if (screen === "wait" || screen === "end" || $.model.finishing !== null) return $.model
+      if (
+        screen === "wait" || screen === "end" || screen === "writing" || screen === "done" ||
+        $.model.finishing !== null
+      ) return $.model
+      if (screen === "ticket") return ticketLocked($.model, session) ? $.model : $.combine(record(TICKET))
       const current = screen === "question" ? currentQuestion(session) : undefined
       return $.combine(record(current?.id ?? DISCUSSION))
     },
@@ -1965,12 +2176,19 @@ export const SessionPageNoDeps = SessionPageDef.make({
         Stream.mapEffect(() => Effect.clockWith((clock) => clock.currentTimeMillis)),
         Stream.map((now) => SessionPageMessage.TickedCapture({ now }))
       )),
-    AsyncResult.isSuccess(queries.session) && waitingForGrill(model, queries.session.value) &&
+    AsyncResult.isSuccess(queries.session) &&
+    (waitingForGrill(model, queries.session.value) || writingFirstDraft(queries.session.value)) &&
     Subscription.make("grill-clock", queries.session.value.id, () =>
       Stream.tick("1 second").pipe(
         Stream.mapEffect(() => Effect.clockWith((clock) => clock.currentTimeMillis)),
         Stream.map((now) => SessionPageMessage.TickedGrill({ now }))
       )),
+    model.changed.length > 0 &&
+    Subscription.make(
+      "changed",
+      model.changed.join("|"),
+      () => Stream.fromEffect(Effect.sleep(CHANGED_MS).pipe(Effect.as(SessionPageMessage.ExpiredChanged())))
+    ),
     model.recording !== null && model.recording.live &&
     Subscription.make("levels", model.recording.target, () =>
       Stream.unwrap(Effect.gen(function*() {
