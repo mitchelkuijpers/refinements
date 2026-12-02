@@ -74,6 +74,7 @@ export const SessionPageMessage = UiSchema.TaggedEnum({
   SucceededStartCapture: { captureId: Schema.NullOr(Schema.String) },
   FailedStartCapture: { message: Schema.String, target: Schema.String },
   TickedCapture: { now: Schema.Finite },
+  TickedGrill: { since: Schema.Finite, now: Schema.Finite },
   CheckedCapture: {},
   FailedCapture: { message: Schema.String, target: Schema.String, captureId: Schema.String },
   ClickedCancelCapture: {},
@@ -277,6 +278,8 @@ const SessionPageModel = Schema.Struct({
   ownCaptures: Schema.Array(Schema.String),
   sawSession: Schema.Boolean,
   grillStarted: Schema.Boolean,
+  askedGrill: Schema.NullOr(Schema.Finite),
+  grillSince: Schema.Finite,
   expandedFragments: Schema.Array(Schema.String),
   allFragments: Schema.Boolean,
   fragmentsOpen: Schema.Boolean,
@@ -313,6 +316,7 @@ const SessionPageDef = Html.component({
   },
   restore: (model) => ({
     ...model,
+    askedGrill: null,
     fresh: model.fresh.map((m) => ({ ...m, phase: "restored" as const }))
   })
 })
@@ -355,6 +359,31 @@ const announcedOf = (model: Model, session: Session) =>
 const grillEverStarted = (model: Model, session: Session) =>
   model.grillStarted || session.questions.length > 0 || session.agent.status === "grilling" ||
   session.agent.status === "failed" || session.draft !== null
+
+const recordingBusy = (model: Model, session: Session) =>
+  model.recording !== null || model.transcribing !== null || model.starting !== null || !!session.capture
+
+const waitingForGrill = (model: Model, session: Session) =>
+  session.agent.status === "grilling" ||
+  (model.askedGrill === session.questions.length && session.agent.status === "idle")
+
+const GRILL_START_KEY = "refinements:grill-start:"
+const GRILL_START_TTL_MS = 60 * 60 * 1000
+
+const firstSeenGrillStart = (sessionId: string, questionCount: number, now: number) => {
+  try {
+    const [storedCount, storedAt] = (localStorage.getItem(GRILL_START_KEY + sessionId) ?? "").split(":").map(Number)
+    if (
+      storedCount === questionCount && storedAt !== undefined && storedAt <= now && now - storedAt < GRILL_START_TTL_MS
+    ) {
+      return storedAt
+    }
+    localStorage.setItem(GRILL_START_KEY + sessionId, `${questionCount}:${now}`)
+    return now
+  } catch {
+    return now
+  }
+}
 
 const stageShown = (model: Model, session: Session) =>
   currentQuestion(session) === undefined && !(session.publishedAt !== null && model.editing === null)
@@ -421,9 +450,10 @@ const view = SessionPageDef.view((h, model) =>
 
 const SessionView = SessionPageDef.fragment((h, model: Model, session: Session) => {
   const discussing = !grillEverStarted(model, session)
+  const waiting = !discussing && waitingForGrill(model, session)
   const error = errorOf(model, session)
   const inlineError = error?.target === DISCUSSION && stageShown(model, session)
-  return h.div.class("session", discussing && "talk").onMount(
+  return h.div.class("session", discussing && "talk", waiting && "waiting").onMount(
     ListenForSpaceBar({
       enabled: model.composing === null && model.editing === null && model.editingDecision === null
     }).pipe(Mount.map(() => SessionPageMessage.PressedSpace()))
@@ -437,7 +467,7 @@ const SessionView = SessionPageDef.fragment((h, model: Model, session: Session) 
         h.p.key(segment.id).children(`Added to the discussion: ${segment.text.slice(0, 120)}`)
       )
     ),
-    !discussing &&
+    !discussing && !waiting &&
       h.header.class("session-header").children(
         h.div.class("session-heading").children(
           BackLink(h, session),
@@ -462,6 +492,8 @@ const SessionView = SessionPageDef.fragment((h, model: Model, session: Session) 
       ),
     discussing
       ? TalkStep(h, model, session, inlineError ? error.message : null)
+      : waiting
+      ? GrillWait(h, model, session)
       : GrillSteps(h, model, session, inlineError ? error.message : null)
   )
 })
@@ -475,6 +507,40 @@ const BackLink = SessionPageDef.fragment((h, session: Session) =>
 const IssueLink = SessionPageDef.fragment((h, session: Session, label: string) =>
   h.a.class("ref").attrs({ href: session.issue.webUrl, target: "_blank", rel: "noreferrer" }).children(label, " ↗")
 )
+
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
+
+const GrillWait = SessionPageDef.fragment((h, model: Model, session: Session) => {
+  const latest = session.agent.activity.at(-1)
+  const previous = session.agent.activity.at(-2)
+  const comments = session.issue.comments.length
+  const fragments = discussionOf(session).length
+  return h.div.class("grill-wait").children(
+    h.div.class("talk-crumbs").children(
+      h.span.children(BackLink(h, session), " · ", IssueLink(h, session, `#${session.issue.iid}`))
+    ),
+    h.div.class("grill-wait-center").attr("aria-busy", "true").children(
+      h.p.class("grill-wait-issue").children("Refining ", h.strong(session.issue.title)),
+      h.div.class("grill-wait-spinner").attr("aria-hidden", "true"),
+      h.h1.class("grill-wait-title").children(
+        session.questions.length === 0 ? "Claude is reading the code" : "Claude is digging into your answers"
+      ),
+      h.p.class("grill-wait-status").attr("aria-live", "polite").children(
+        previous !== undefined && previous !== latest &&
+          h.span.key(`line:${previous}`).class("leaving").attr("aria-hidden", "true").children(previous),
+        h.span.key(`line:${latest ?? ""}`).class("current").children(latest ?? "Getting started…")
+      ),
+      h.ul.class("grill-wait-sources").attr("aria-label", "What Claude works from").children(
+        h.li.children("The issue"),
+        comments > 0 && h.li.children(plural(comments, "comment", "comments")),
+        fragments > 0 && h.li.children(plural(fragments, "fragment", "fragments"))
+      )
+    ),
+    h.p.class("grill-wait-elapsed").children(
+      model.grillSince > 0 ? duration(Math.max(0, model.now - model.grillSince)) : ""
+    )
+  )
+})
 
 const GrillSteps = SessionPageDef.fragment((h, model: Model, session: Session, inlineError: string | null) => {
   const open = session.questions.filter((q) => q.status === "open")
@@ -493,13 +559,7 @@ const GrillSteps = SessionPageDef.fragment((h, model: Model, session: Session, i
           h.h2.class("section-title").children("The grill"),
           session.agent.readinessNote !== "" && h.p.class("muted small").children(session.agent.readinessNote)
         ),
-        session.agent.status === "grilling"
-          ? AgentWorking(
-            h,
-            session.questions.length === 0 ? "Claude is reading the code…" : "Claude is digging into your answers…",
-            session.agent.activity
-          )
-          : GrillPrompt(h, session, open.length),
+        GrillPrompt(h, session, open.length, recordingBusy(model, session)),
         rounds.map((round) =>
           h.div.key(`round-${round}`).class("round").children(
             h.p.class("round-label").children(`Round ${round}`),
@@ -518,8 +578,7 @@ const TalkStep = SessionPageDef.fragment((h, model: Model, session: Session, inl
   const fragments = [...discussionOf(session)].reverse()
   const count = fragments.length
   const label = count > 0 ? "Keep talking" : "Start talking"
-  const busy = model.recording !== null || model.transcribing !== null || model.starting !== null
-  const idle = !busy && !session.capture
+  const busy = recordingBusy(model, session)
   const composing = model.composing === DISCUSSION
   const canType = !composing && model.recording === null
   const pickLanguage = (language: Language) => SessionPageMessage.ToggledLanguage({ language })
@@ -537,7 +596,7 @@ const TalkStep = SessionPageDef.fragment((h, model: Model, session: Session, inl
         h.div.class("talk-lang wide-only").children(LanguageToggle(h, session.language, pickLanguage, false, true)),
         h.div.class("talk-recorder").children(
           Recorder_(h, model, session, DISCUSSION, label, false, TalkHint(h, fragments[0], composing)),
-          !idle && canType && TypeNote(h, "talk-type-busy wide-only", "type a note")
+          busy && canType && TypeNote(h, "talk-type-busy wide-only", "type a note")
         ),
         h.div.class("talk-panels").children(
           inlineError !== null && RecorderAlert(h, inlineError),
@@ -547,7 +606,7 @@ const TalkStep = SessionPageDef.fragment((h, model: Model, session: Session, inl
           )
         ),
         h.div.class("talk-actions").children(
-          canType && (count > 0 || !idle) && TypeNote(h, "talk-type narrow-only", "Type"),
+          canType && (count > 0 || busy) && TypeNote(h, "talk-type narrow-only", "Type"),
           count > 0 &&
             h.button.class("talk-count narrow-only").attrs({
               type: "button",
@@ -1025,7 +1084,7 @@ const AgentWorking = SessionPageDef.fragment((h, title: string, activity: Readon
   )
 )
 
-const GrillPrompt = SessionPageDef.fragment((h, session: Session, openCount: number) => {
+const GrillPrompt = SessionPageDef.fragment((h, session: Session, openCount: number, recording: boolean) => {
   const started = session.questions.length > 0
   if (started && openCount > 0) return null
   return h.div.class("card grill-prompt").children(
@@ -1037,10 +1096,11 @@ const GrillPrompt = SessionPageDef.fragment((h, session: Session, openCount: num
           : "Claude reads the issue and what you said, explores the code, and asks what's unclear."
       )
     ),
-    h.button.class("button primary").attr("type", "button").on("click", SessionPageMessage.ClickedGrill()).children(
-      SparkIcon(h),
-      started ? "Another round" : "Grill us"
-    )
+    h.button.class("button primary").attr("type", "button").disabled(recording)
+      .on("click", SessionPageMessage.ClickedGrill()).children(
+        SparkIcon(h),
+        started ? "Another round" : "Grill us"
+      )
   )
 })
 
@@ -1340,6 +1400,8 @@ export const SessionPageNoDeps = SessionPageDef.make({
     ownCaptures: [],
     sawSession: false,
     grillStarted: false,
+    askedGrill: null,
+    grillSince: 0,
     expandedFragments: [],
     allFragments: false,
     fragmentsOpen: false,
@@ -1374,6 +1436,7 @@ export const SessionPageNoDeps = SessionPageDef.make({
           ImportCapture.make({ id: $.props.id, captureId: capture.id, questionId: capture.questionId })
         )
     },
+    TickedGrill: ($, { now, since }) => $.evolve({ now, grillSince: since }),
     CheckedCapture: ($) => $.evolve({ checking: false }),
     FailedCapture: ($, { captureId, message, target }) =>
       $.evolve({ checking: false, ...failed(message, target, captureId) }),
@@ -1400,7 +1463,12 @@ export const SessionPageNoDeps = SessionPageDef.make({
           run($.props.id, ApiAction.AddNote({ text: $.model.note.trim(), questionId: questionIdOf($.model.composing) }))
         ),
     ClickedCancelNote: ($) => $.evolve({ composing: null, note: "" }),
-    ClickedGrill: ($) => $.evolve({ error: null, grillStarted: true }).run(run($.props.id, ApiAction.Grill())),
+    ClickedGrill: ($) => {
+      const session = sessionOf($)
+      if (session === null || recordingBusy($.model, session) || waitingForGrill($.model, session)) return $.model
+      return $.evolve({ error: null, grillStarted: true, askedGrill: session.questions.length, grillSince: 0 })
+        .run(run($.props.id, ApiAction.Grill()))
+    },
     ClickedSkip: ($, { questionId }) => $.run(run($.props.id, ApiAction.Skip({ questionId }))),
     ToggledLanguage: ($, { language }) => $.run(run($.props.id, ApiAction.ChangeLanguage({ language }))),
     ClickedDraft: ($) => $.evolve({ error: null, editing: null }).run(run($.props.id, ApiAction.Draft())),
@@ -1450,7 +1518,7 @@ export const SessionPageNoDeps = SessionPageDef.make({
     ClickedCancelDecision: ($) => $.evolve({ editingDecision: null }),
     SucceededRunAction: ($, { added }) =>
       added === null ? $.model : $.evolve({ fresh: (marks) => marked(marks, added) }),
-    FailedRunAction: ($, { message, target }) => $.evolve(failed(message, target)),
+    FailedRunAction: ($, { message, target }) => $.evolve({ ...failed(message, target), askedGrill: null }),
     ClickedDismissError: ($) => $.evolve({ error: null }),
     ToggledFragment: ($, { segmentId }) =>
       $.evolve({
@@ -1478,8 +1546,14 @@ export const SessionPageNoDeps = SessionPageDef.make({
         : [...$.model.ownCaptures, captureId]
       const fresh = captured.filter((c) => own.includes(c.captureId))
         .reduce((marks, c) => marked(marks, c.segmentId), $.model.fresh)
+      const session = sessionOf($)
+      const asked = $.model.askedGrill
       return $.evolve({
         sawSession: true,
+        askedGrill: asked !== null && session !== null && session.agent.status === "idle" &&
+            session.questions.length === asked
+          ? asked
+          : null,
         fresh,
         ownCaptures: own.filter((id) =>
           id === captureId ||
@@ -1495,6 +1569,7 @@ export const SessionPageNoDeps = SessionPageDef.make({
         return $.model
       }
       if ($.model.recording !== null) return $.combine(stopRecording)
+      if (waitingForGrill($.model, session)) return $.model
       const firstOpen = session.questions.find((q) => q.status === "open")
       return $.combine(record(firstOpen?.id ?? DISCUSSION))
     }
@@ -1521,6 +1596,23 @@ export const SessionPageNoDeps = SessionPageDef.make({
         Stream.mapEffect(() => Effect.clockWith((clock) => clock.currentTimeMillis)),
         Stream.map((now) => SessionPageMessage.TickedCapture({ now }))
       )),
+    AsyncResult.isSuccess(queries.session) && waitingForGrill(model, queries.session.value) &&
+    Subscription.make(
+      "grill-clock",
+      [queries.session.value.id, queries.session.value.questions.length],
+      ([sessionId, questionCount]) =>
+        Stream.unwrap(Effect.gen(function*() {
+          const since = firstSeenGrillStart(
+            sessionId,
+            questionCount,
+            yield* Effect.clockWith((clock) => clock.currentTimeMillis)
+          )
+          return Stream.tick("1 second").pipe(
+            Stream.mapEffect(() => Effect.clockWith((clock) => clock.currentTimeMillis)),
+            Stream.map((now) => SessionPageMessage.TickedGrill({ since, now }))
+          )
+        }))
+    ),
     model.recording !== null && model.recording.live &&
     Subscription.make("levels", model.recording.target, () =>
       Stream.unwrap(Effect.gen(function*() {
