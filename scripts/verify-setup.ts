@@ -999,6 +999,11 @@ const verifyBrowserReady = async () => {
     await t.seen(".stage .fragment-text", "Heard ", 20_000),
     await page.locator(".app").innerText().catch(() => "")
   )
+  check(
+    "…into the discussion card, marked as just added",
+    (await page.locator(".stage .fragment.fresh .fragment-badge").count()) === 1,
+    await page.locator(".stage .fragments").innerText().catch(() => "")
+  )
   await t.close()
 }
 

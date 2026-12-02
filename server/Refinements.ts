@@ -108,7 +108,13 @@ export class Refinements extends Context.Service<Refinements, {
 
       const withSegment = Effect.fnUntraced(function*(
         session: StoredSession,
-        said: { text: string; durationMs: number; questionId: string | null; speakers?: ReadonlyArray<string> }
+        said: {
+          text: string
+          durationMs: number
+          questionId: string | null
+          speakers?: ReadonlyArray<string>
+          captureId?: string
+        }
       ) {
         const segment: Segment = {
           id: yield* store.newId,
@@ -117,7 +123,8 @@ export class Refinements extends Context.Service<Refinements, {
           questionId: said.questionId,
           text: said.text,
           durationMs: said.durationMs,
-          ...(said.speakers && said.speakers.length > 0 ? { speakers: said.speakers } : {})
+          ...(said.speakers && said.speakers.length > 0 ? { speakers: said.speakers } : {}),
+          ...(said.captureId === undefined ? {} : { captureId: said.captureId })
         }
         return {
           ...session,
@@ -504,7 +511,8 @@ export class Refinements extends Context.Service<Refinements, {
               text,
               durationMs: outcome.durationMs,
               questionId: capture.questionId,
-              speakers
+              speakers,
+              captureId: capture.id
             })
           )
           return yield* startNextRoundOnceAllAnswered(imported, capture.questionId)
