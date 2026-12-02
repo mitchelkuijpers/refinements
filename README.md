@@ -66,6 +66,17 @@ Needs Node 22.12+, [Hex](https://github.com/anomalyco/hex) in Applications (or i
 
 Sign in with `glab auth login` or `gh auth login`. The first run creates `~/.config/refinements/.env` from `.env.example` for everything else; a `GITLAB_TOKEN` or `GITHUB_TOKEN` set there wins over the CLI. Sessions and project checkouts go to `~/.local/share/refinements`. `refinements --demo` runs it without an issue tracker or Claude (its sessions are kept apart; with `TRANSCRIBER=biscotti` it also plays a scripted Biscotti, unless `BISCOTTI_MCP_URL` is set), and `refinements --help` lists the options.
 
+## Start it in a project
+
+Run `refinements` inside a git checkout and it opens on that project's tickets. It reads the `origin` remote (or the first remote) and works out the tracker:
+
+1. github.com and `*.ghe.com` are GitHub, gitlab.com is GitLab;
+2. otherwise a `.gitlab-ci.yml` or `.github/workflows` in the checkout;
+3. otherwise `gitlab` or `github` in the host name;
+4. otherwise the CLI that is logged in to that host (`gh` or `glab`).
+
+The tracker then talks to that host, and the browser opens on the project instead of the list; **Change** still shows them all. Claude reads a fresh clone, not your working copy. An `ISSUE_TRACKER`, `GITLAB_URL` or `GITHUB_URL` that points elsewhere wins: the startup output says so and you get the full list. `refinements --no-project` ignores the checkout.
+
 ## Develop it
 
 ```sh
