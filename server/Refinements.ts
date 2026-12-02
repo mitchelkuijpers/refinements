@@ -29,6 +29,7 @@ import {
 import type { MicrophoneTest, Setup } from "../src/domain/Setup.ts"
 import { ActiveTracker } from "./ActiveTracker.ts"
 import { Claude, type GrillOutput } from "./Claude.ts"
+import { makeWithSnippets } from "./CodeSnippet.ts"
 import { DemoMode } from "./Demo.ts"
 import type { IssueTracker } from "./IssueTracker.ts"
 import { Launch } from "./Launch.ts"
@@ -75,6 +76,15 @@ export class Refinements extends Context.Service<Refinements, {
   readonly startAgent: (id: string, kind: "grilling" | "drafting") => Effect.Effect<StoredSession, SessionNotFound>
   readonly saveDraft: (id: string, draft: Draft) => Effect.Effect<StoredSession, SessionNotFound>
   readonly skip: (id: string, questionId: string) => Effect.Effect<StoredSession, SessionNotFound>
+  readonly finishQuestion: (
+    id: string,
+    questionId: string
+  ) => Effect.Effect<StoredSession, SessionNotFound | BadRequest>
+  readonly editSegment: (
+    id: string,
+    segmentId: string,
+    text: string
+  ) => Effect.Effect<StoredSession, SessionNotFound | BadRequest>
   readonly updateDecision: (
     id: string,
     decisionId: string,
@@ -94,6 +104,7 @@ export class Refinements extends Context.Service<Refinements, {
       const transcriber = yield* Transcriber
       const claude = yield* Claude
       const path = yield* Path.Path
+      const withSnippets = yield* makeWithSnippets
       const defaultRepoPath = yield* Config.String("REPO_PATH").pipe(Config.withDefault(""))
       const home = yield* Config.String("HOME").pipe(Config.withDefault("~"))
       const oneAgentRunPerSession = yield* FiberMap.make<string>()
@@ -127,13 +138,7 @@ export class Refinements extends Context.Service<Refinements, {
           ...(said.speakers && said.speakers.length > 0 ? { speakers: said.speakers } : {}),
           ...(said.captureId === undefined ? {} : { captureId: said.captureId })
         }
-        return {
-          ...session,
-          transcript: [...session.transcript, segment],
-          questions: session.questions.map((q) => (
-            q.id === said.questionId ? { ...q, status: "answered" as const } : q
-          ))
-        }
+        return { ...session, transcript: [...session.transcript, segment] }
       })
 
       const addSegment = (id: string, text: string, durationMs: number, questionId: string | null) =>
@@ -216,16 +221,17 @@ export class Refinements extends Context.Service<Refinements, {
           const current = yield* store.load(id)
           const cursor = current.transcript.length
           const { agentSessionId, output } = yield* claude.grill(current, appendActivity(id))
+          const codeRefs = yield* Effect.forEach(output.questions, (q) => withSnippets(current.repoPath, q.codeRefs))
           return yield* store.update(id, (s) =>
             Effect.gen(function*() {
               const round = Math.max(0, ...s.questions.map((q) => q.round)) + 1
-              const questions = yield* Effect.forEach(output.questions, (q) =>
+              const questions = yield* Effect.forEach(output.questions, (q, index) =>
                 Effect.map(store.newId, (qid): Question => ({
                   id: qid,
                   round,
                   text: q.question,
                   why: q.why,
-                  codeRefs: q.codeRefs,
+                  codeRefs: codeRefs[index] ?? [],
                   explanation: q.explanation,
                   status: "open"
                 })))
@@ -239,6 +245,7 @@ export class Refinements extends Context.Service<Refinements, {
                   status: "idle" as const,
                   activity: [],
                   error: null,
+                  startedAt: null,
                   readiness: output.readiness,
                   readinessNote: output.readinessNote
                 }
@@ -255,16 +262,17 @@ export class Refinements extends Context.Service<Refinements, {
             draft: output,
             draftDecisions: decisionSnapshot(current),
             agentSessionId,
-            agent: { ...s.agent, status: "idle" as const, activity: [], error: null }
+            agent: { ...s.agent, status: "idle" as const, activity: [], error: null, startedAt: null }
           }))
         })
 
       const startAgent = Effect.fn("Refinements.startAgent")(function*(id: string, kind: "grilling" | "drafting") {
         const session = yield* store.load(id)
         if (session.agent.status === "grilling" || session.agent.status === "drafting") return session
+        const startedAt = yield* now
         const started = yield* store.update(id, (s) => ({
           ...s,
-          agent: { ...s.agent, status: kind, activity: [], error: null }
+          agent: { ...s.agent, status: kind, activity: [], error: null, startedAt }
         }))
         const work = kind === "grilling" ? grill(id) : draft(id)
         yield* FiberMap.run(
@@ -279,7 +287,7 @@ export class Refinements extends Context.Service<Refinements, {
                 : "The agent stopped unexpectedly."
               return store.update(id, (s) => ({
                 ...s,
-                agent: { ...s.agent, status: "failed" as const, activity: [], error: message }
+                agent: { ...s.agent, status: "failed" as const, activity: [], error: message, startedAt: null }
               })).pipe(Effect.ignore)
             })
           ),
@@ -288,9 +296,8 @@ export class Refinements extends Context.Service<Refinements, {
         return started
       })
 
-      const startNextRoundOnceAllAnswered = (session: StoredSession, questionId: string | null) => {
-        const roundDone = questionId !== null && session.questions.length > 0 &&
-          session.questions.every((q) => q.status !== "open")
+      const startNextRoundOnceAllAnswered = (session: StoredSession) => {
+        const roundDone = session.questions.length > 0 && session.questions.every((q) => q.status !== "open")
         return roundDone && session.agent.status === "idle" && session.draft === null
           ? startAgent(session.id, "grilling")
           : Effect.succeed(session)
@@ -455,8 +462,7 @@ export class Refinements extends Context.Service<Refinements, {
           yield* store.load(id)
           const text = yield* transcriber.transcribe(audio, mime)
           if (text === "") return yield* new NoSpeech()
-          const session = yield* addSegment(id, text, durationMs, questionId)
-          return yield* startNextRoundOnceAllAnswered(session, questionId)
+          return yield* addSegment(id, text, durationMs, questionId)
         }),
 
         startCapture: Effect.fn("Refinements.startCapture")(function*(id, questionId) {
@@ -507,7 +513,7 @@ export class Refinements extends Context.Service<Refinements, {
             return yield* new NoSpeech()
           }
           const speakers = [...new Set(outcome.turns.flatMap((turn) => (turn.speaker === null ? [] : [turn.speaker])))]
-          const imported = yield* whileStillPending((s) =>
+          return yield* whileStillPending((s) =>
             withSegment({ ...s, capture: null }, {
               text,
               durationMs: outcome.durationMs,
@@ -516,15 +522,13 @@ export class Refinements extends Context.Service<Refinements, {
               captureId: capture.id
             })
           )
-          return yield* startNextRoundOnceAllAnswered(imported, capture.questionId)
         }),
 
         cancelCapture: (id) => store.update(id, (s) => (s.capture ? { ...s, capture: null } : s)),
 
         note: Effect.fn("Refinements.note")(function*(id, text, questionId) {
           if (text.trim() === "") return yield* new BadRequest({ message: "Write something first." })
-          const session = yield* addSegment(id, text.trim(), 0, questionId)
-          return yield* startNextRoundOnceAllAnswered(session, questionId)
+          return yield* addSegment(id, text.trim(), 0, questionId)
         }),
 
         startAgent,
@@ -538,7 +542,43 @@ export class Refinements extends Context.Service<Refinements, {
               questions: s.questions.map((q) =>
                 q.id === questionId && q.status === "open" ? { ...q, status: "skipped" as const } : q
               )
-            }).pipe(Effect.flatMap((session) => startNextRoundOnceAllAnswered(session, questionId))),
+            }).pipe(Effect.flatMap(startNextRoundOnceAllAnswered)),
+
+        finishQuestion: Effect.fn("Refinements.finishQuestion")(function*(id, questionId) {
+          const session = yield* store.load(id)
+          const question = session.questions.find((q) => q.id === questionId)
+          if (question === undefined) {
+            return yield* new BadRequest({ message: "That question isn't part of this session." })
+          }
+          if (question.status !== "open") return session
+          if (session.capture?.questionId === questionId) {
+            return yield* new BadRequest({ message: "An answer to this question is still on its way from Biscotti." })
+          }
+          if (!session.transcript.some((s) => s.questionId === questionId)) {
+            return yield* new BadRequest({ message: "Answer the question first, or skip it." })
+          }
+          const finished = yield* store.update(id, (s) => ({
+            ...s,
+            questions: s.questions.map((q) =>
+              q.id === questionId && q.status === "open" ? { ...q, status: "answered" as const } : q
+            )
+          }))
+          return yield* startNextRoundOnceAllAnswered(finished)
+        }),
+
+        editSegment: Effect.fn("Refinements.editSegment")(function*(id, segmentId, text) {
+          if (text.trim() === "") return yield* new BadRequest({ message: "An answer needs some text." })
+          const session = yield* store.load(id)
+          if (!session.transcript.some((s) => s.id === segmentId)) {
+            return yield* new BadRequest({ message: "That part of the transcript doesn't exist." })
+          }
+          return yield* store.update(id, (s) => ({
+            ...s,
+            transcript: s.transcript.map((segment) =>
+              segment.id === segmentId ? { ...segment, text: text.trim() } : segment
+            )
+          }))
+        }),
 
         updateDecision: Effect.fn("Refinements.updateDecision")(function*(id, decisionId, { status, text }) {
           if (text.trim() === "") return yield* new BadRequest({ message: "A decision needs some text." })

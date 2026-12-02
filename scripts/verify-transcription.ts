@@ -243,15 +243,35 @@ const verifyBiscotti = async () => {
     .body as Session
   const answer = answered.transcript.at(-1)
   check(
-    "the imported answer is tied to the question and marks it answered",
+    "the imported answer is tied to the question, which stays open until the team moves on",
     answer?.kind === "answer" && answer.questionId === question.id &&
-      answered.questions.find((q) => q.id === question.id)?.status === "answered",
+      answered.questions.find((q) => q.id === question.id)?.status === "open" && answered.agent.status === "idle",
     answered
   )
-  const note = transcriptNote(answered)
+  const unanswered = await app.call("POST", `/sessions/${id}/questions/${grilled.questions[0]!.id}/done`)
+  check("a question without an answer can't be marked done", unanswered.status === 400, unanswered)
+  const done = await app.call("POST", `/sessions/${id}/questions/${question.id}/done`)
+  check(
+    "“Next” marks it answered, and doesn't start a round while others are open",
+    (done.body as Session).questions.find((q) => q.id === question.id)?.status === "answered" &&
+      (done.body as Session).agent.status === "idle",
+    done
+  )
+  const fixed = answer!.text.replace("Support keeps asking", "Support keeps on asking")
+  const edited = await app.call("PUT", `/sessions/${id}/segments/${answer!.id}`, { text: fixed })
+  check(
+    "an answer part can be corrected, speakers kept",
+    (edited.body as Session).transcript.find((s) => s.id === answer!.id)?.text === fixed &&
+      JSON.stringify((edited.body as Session).transcript.find((s) => s.id === answer!.id)?.speakers) ===
+        JSON.stringify(answer!.speakers),
+    edited
+  )
+  const blank = await app.call("PUT", `/sessions/${id}/segments/${answer!.id}`, { text: "  " })
+  check("…but not emptied", blank.status === 400, blank)
+  const note = transcriptNote(edited.body as Session)
   check(
     "the published comment shows bold speaker names, one paragraph per turn",
-    note.includes("> **Sanne:** Support keeps asking for this") && note.includes("\n> \n> **Speaker 1:** Agreed."),
+    note.includes("> **Sanne:** Support keeps on asking for this") && note.includes("\n> \n> **Speaker 1:** Agreed."),
     note
   )
   await writeFile(join(OUT, "transcript-comment.md"), `${note}\n`)
@@ -773,16 +793,36 @@ const verifyBrowserHex = async () => {
   )
   await seen("…and shows what Claude is doing", ".grill-wait-status .current", "Reading")
   await seen("…and how long it's been", ".grill-wait-elapsed", "0:0")
-  await seen("the scripted Claude asks its questions", ".question.current", undefined)
+  const apiUrl = new URL(`/api${new URL(page.url()).pathname}`, page.url()).href
+  const startedAt = ((await (await page.request.get(apiUrl)).json()) as Session).agent.startedAt
+  check("…counted from when the server started the run", typeof startedAt === "string", startedAt)
+  await page.reload({ waitUntil: "networkidle" })
+  await seen("…still counting after a reload", ".grill-wait-elapsed", "0:0")
   check(
-    "…and the transcript panel is back with what was said",
-    ((await page.locator(".transcript-panel").textContent()) ?? "").includes("A note typed while Hex works") &&
-      ((await page.locator(".transcript-panel").textContent()) ?? "").includes("Second of two at once") &&
-      (await page.locator(".decisions-panel").count()) === 1
+    "…with no timer kept in the browser",
+    await page.evaluate(() => Object.keys(localStorage).every((key) => !key.includes("grill-start")))
+  )
+  await seen("the scripted Claude asks its questions", ".asking-question", undefined)
+  check(
+    "…one at a time, with nothing else on the page",
+    (await page.locator(".asking-step").innerText()) === "1 / 3" &&
+      (await page.locator(".talk-side, .decisions-panel, .transcript-panel, .grill, .draft").count()) === 0
+  )
+  check(
+    "…with a quiet toggle to the code, closed",
+    (await page.locator(".code-toggle").getAttribute("aria-expanded")) === "false" &&
+      (await page.locator(".snippet").count()) === 0
+  )
+  await page.locator(".code-toggle").click()
+  check(
+    "…that opens on a few numbered lines from the checkout",
+    (await page.locator(".snippet .snippet-line").count()) === 5 &&
+      (await page.locator(".snippet .line-number").first().innerText()) === "230" &&
+      (await page.locator(".snippet-link").first().innerText()).startsWith("src/pages/sessions/SessionPage.ts:230")
   )
 
   await page.route("**/api/sessions/*/notes", (route) => route.abort())
-  await page.locator(".question.current").getByRole("button", { name: "Type instead" }).click()
+  await page.locator(".asking-question").getByRole("button", { name: "Type instead" }).click()
   await page.getByRole("textbox", { name: "Type the answer…" }).fill("An answer that won't arrive")
   await page.getByRole("button", { name: "Add", exact: true }).click()
   await seen("an answer that fails to save says so", ".banner.error", "Can't reach")
@@ -792,6 +832,41 @@ const verifyBrowserHex = async () => {
   )
   await page.unroute("**/api/sessions/*/notes")
   await page.screenshot({ path: `${OUT}/0b-hex-answer-error.png` })
+  await topBanner.getByRole("button", { name: "Dismiss" }).click()
+
+  await page.getByRole("button", { name: "Answer out loud" }).click()
+  await page.locator(".asking-answer .recorder.live .waveform").waitFor({ timeout: 10_000 })
+  await page.waitForTimeout(800)
+  await page.getByRole("button", { name: "Stop recording" }).click()
+  await seen("a spoken answer shows under the question", ".answer-part", "Stub transcript of")
+  check(
+    "…and the page stays on the question, with “Next question” as the one primary action",
+    (await page.locator(".asking-step").innerText()) === "1 / 3" &&
+      (await page.locator(".asking-question .primary, .asking-question .record-button:not(.quiet)").count()) === 1 &&
+      (await page.getByRole("button", { name: "Next question →" }).count()) === 1 &&
+      (await page.getByRole("button", { name: "Skip" }).count()) === 0
+  )
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+  await page.keyboard.press("Space")
+  await page.locator(".asking-answer .recorder.live .waveform").waitFor({ timeout: 10_000 })
+  await page.waitForTimeout(800)
+  await page.keyboard.press("Space")
+  check(
+    "the space bar adds a second part to the same answer",
+    await until(() => page.locator(".answer-part").count(), (n) => n === 2, 10_000) === 2
+  )
+  await page.locator(".answer-part").first().click()
+  await page.getByRole("textbox", { name: "Correct this part of the answer" }).fill("Sanne uses it first.")
+  await page.getByRole("button", { name: "Save", exact: true }).click()
+  await seen("a part can be corrected in place", ".answer-part", "Sanne uses it first.")
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+  await page.keyboard.press("Enter")
+  await seen("Enter moves on to the next question", ".asking-step", "2 / 3")
+  check(
+    "…and the code stays open there",
+    (await page.locator(".code-toggle").getAttribute("aria-expanded")) === "true" &&
+      (await page.locator(".snippet").count()) === 1
+  )
 
   await browser.close()
   await vite.close()
@@ -934,22 +1009,29 @@ const verifyBrowserBiscotti = async () => {
   )
   await page.keyboard.press("Space")
   check("…where the space bar records nothing", (await page.locator(".recorder").count()) === 0)
-  await seen("the scripted Claude asks its questions", ".question.current", undefined, 20_000)
+  await seen("the scripted Claude asks its questions", ".asking-question", undefined, 20_000)
   check(
-    "…and the discussion card steps aside for the question",
-    !(await page.locator(".stage-column > .stage").isVisible())
+    "…and the discussion steps aside for the question",
+    (await page.locator(".stage, .talk-side").count()) === 0
   )
   await page.keyboard.press("Space")
-  await seen("the space bar starts Biscotti for the current question", ".question.current .recorder.capture.recording")
+  await seen("the space bar starts Biscotti for the current question", ".asking-answer .recorder.capture.recording")
   await shot("7-answer-recording")
   fake.stop()
   check(
     "the answer lands under its question, speaker-labelled",
-    await page.locator(".question.answered .answers .speaker", { hasText: "Sanne" }).first()
+    await page.locator(".answer-part .speaker", { hasText: "Sanne" }).first()
       .waitFor({ state: "attached", timeout: 15_000 }).then(() => true, () => false)
   )
-  await seen("…and the next question takes the stage", ".question.current[data-step='2 / 3']")
+  await page.waitForTimeout(1000)
+  check(
+    "…and the page stays on that question until the team moves on",
+    (await page.locator(".asking-step").innerText()) === "1 / 3" &&
+      (await page.getByRole("button", { name: "Next question →" }).count()) === 1
+  )
   await shot("8-answer-imported")
+  await page.getByRole("button", { name: "Next question →" }).click()
+  await seen("“Next question” moves on", ".asking-step", "2 / 3")
 
   await page.getByRole("button", { name: "Answer out loud" }).first().click()
   await seen("a second answer starts recording", ".recorder.capture.recording")
