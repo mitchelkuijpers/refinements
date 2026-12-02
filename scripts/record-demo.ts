@@ -1,7 +1,3 @@
-// Screenshots of the real app for the 3D wall at the end of the demo video ("The real thing").
-// Runs the app in demo mode (fake GitLab, scripted Claude, a stand-in Biscotti that "hears" Michel,
-// Eric and Marcél argue) and saves full 1920x1080 screenshots at 100% zoom in dark mode of the steps
-// of the flow: talk, grill wait, question, ticket and done. `video/src/wall.rs` embeds them.
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -23,7 +19,6 @@ const line = (speaker: number, at: number, text: string): Line => ({
   at,
   text
 })
-// The lines of the talk step in the video (video/src/lib.rs).
 const FICTIONAL_ARGUMENT: ReadonlyArray<Line> = [
   line(ERIC, 2, "So the question is whether we let people—"),
   line(MICHEL, 4, "I already asked Claude."),
@@ -84,7 +79,6 @@ const page = await context.newPage()
 await page.goto(`${base}/sessions/${session.id}`, { waitUntil: "networkidle" })
 console.log("Screenshots")
 
-// Talk: the argument, transcribed into fragments.
 await page.getByRole("button", { name: "Start talking" }).click()
 await page.getByText("Recording in Biscotti").first().waitFor({ timeout: 10_000 })
 await page.waitForTimeout(10_500)
@@ -94,18 +88,15 @@ await page.locator(".talk-fragments", { hasText: "Nobody reads the ticket" }).wa
 await page.waitForTimeout(800)
 await snap(page, "talk")
 
-// Grill: Claude reads the code.
 await page.getByRole("button", { name: "Grill us →" }).click()
 await page.locator(".grill-wait").waitFor({ timeout: 10_000 })
 await page.waitForTimeout(150)
 await snap(page, "wait")
 
-// The first question.
 await page.locator(".asking-step", { hasText: "1 / 3" }).waitFor({ timeout: 30_000 })
 await page.waitForTimeout(900)
 await snap(page, "q")
 
-// The ticket.
 await page.locator(".asking-ring").hover()
 await page.waitForTimeout(500)
 await page.getByRole("button", { name: "Wrap up" }).click()
@@ -115,7 +106,6 @@ await page.locator(".ticket-title").waitFor({ timeout: 30_000 })
 await page.waitForTimeout(900)
 await snap(page, "ticket")
 
-// Published.
 await page.locator(".ticket-publish").click()
 await page.locator(".ticket-done-title").waitFor({ timeout: 20_000 })
 await page.waitForTimeout(900)
