@@ -2,7 +2,6 @@
 
 - Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/): `type(scope?): summary`, e.g. `feat: …`, `fix: …`, `refactor: …`, `build: …`, `docs: …`, `chore: …`.
 - Work happens on a branch named after the commit type (`feat/…`, `fix/…`) and lands on `main` through a pull request.
-- Before writing Effect code, read `node_modules/effect/AGENTS.md` and the guides it links in `node_modules/effect/ai-docs/`: they match the installed Effect version.
 
 # Verifying work
 
