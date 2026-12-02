@@ -4,7 +4,7 @@ import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { createServer as createHttpServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { chromium } from "playwright"
+import { chromium, type Page } from "playwright"
 import { createServer as createVite } from "vite"
 import { makeNodeHandler } from "../server/Http.ts"
 import { transcriptNote } from "../server/TranscriptNote.ts"
@@ -426,6 +426,14 @@ const verifyBiscotti = async () => {
   await scripted.close()
 }
 
+const passSetup = async (page: Page) => {
+  const start = page.getByRole("button", { name: "Start refining" })
+  if (await start.isVisible()) {
+    await start.click()
+    await page.locator(".pick-heading", { hasText: "What are we refining today?" }).waitFor({ timeout: 10_000 })
+  }
+}
+
 const verifyBrowserHex = async () => {
   console.log("\nBrowser, Hex (a fake microphone and the stub hex CLI)")
   Object.assign(process.env, {
@@ -448,9 +456,10 @@ const verifyBrowserHex = async () => {
   }
 
   await page.goto(base, { waitUntil: "networkidle" })
+  await passSetup(page)
   check(
-    "home shows neither a warning nor an engine line when hex is there",
-    (await page.locator(".pick-warning").count()) === 0 && (await page.locator(".pick-engine").count()) === 0
+    "the top bar shows no transcriber warning when hex is there",
+    !(await page.locator(".topbar-status").innerText()).includes("not ready")
   )
   await page.locator("a.pick-row", { hasText: "customer-portal" }).click()
   await page.locator("button.issue-row", { hasText: "Export the transcript" }).click()
@@ -499,13 +508,17 @@ const verifyBrowserBiscotti = async () => {
   }
 
   await page.goto(base, { waitUntil: "networkidle" })
-  await seen("home warns when Biscotti's MCP server is off", ".pick-warning", "Biscotti isn't answering")
+  await passSetup(page)
+  await seen("the top bar warns when Biscotti's MCP server is off", ".topbar-status", "Biscotti not ready")
+  await page.goto(`${base}/setup`, { waitUntil: "networkidle" })
+  await seen("the setup page says how to switch Biscotti on", ".setup-row", "Settings → General → MCP")
   await shot("1-home-biscotti-unavailable")
 
   fake = await startFakeBiscotti({ port, transcribeSeconds: 3 })
+  await page.getByRole("button", { name: "Check again" }).click()
+  await seen("the setup page says it records with Biscotti", ".setup-row", "speaker names")
   await page.goto(base, { waitUntil: "networkidle" })
-  await seen("home says it records with Biscotti", ".pick-engine", "Biscotti")
-  check("…without the warning", (await page.locator(".pick-warning").count()) === 0)
+  await seen("…and the top bar is calm", ".topbar-status", "Ready")
   await shot("2-home-biscotti")
 
   await page.locator("a.pick-row", { hasText: "customer-portal" }).click()

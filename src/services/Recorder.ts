@@ -6,6 +6,8 @@ export class RecorderError
   })
 {}
 
+export const MICROPHONE_NOT_ALLOWED = "The browser isn't allowed to use the microphone."
+
 export interface Recording {
   readonly audio: Blob
   readonly durationMs: number
@@ -68,7 +70,7 @@ export class Recorder extends Context.Service<Recorder, {
       catch: (error) =>
         new RecorderError({
           message: error instanceof DOMException && error.name === "NotAllowedError"
-            ? "The browser isn't allowed to use the microphone."
+            ? MICROPHONE_NOT_ALLOWED
             : `Couldn't start the microphone: ${String(error)}`
         })
     })
