@@ -18,7 +18,7 @@ description = "Start the app on http://localhost:5180"
 run = "pnpm dev"
 
 [tasks.demo]
-description = "Start the app with a fake GitLab and a scripted Claude"
+description = "Start the app with a fake issue tracker and a scripted Claude"
 run = "pnpm dev"
 env = { DEMO = "1" }
 
@@ -27,5 +27,5 @@ description = "Format every file"
 run = "hk fix --all"
 
 [tasks.check]
-description = "Typecheck, lint, check formatting and verify every explanation fixture"
-run = ["pnpm typecheck", "pnpm lint", "pnpm format:check", "pnpm verify:explanations"]
+description = "Typecheck, lint, check formatting, verify every explanation fixture and the GitHub requests"
+run = ["pnpm typecheck", "pnpm lint", "pnpm format:check", "pnpm verify:explanations", "pnpm verify:github"]

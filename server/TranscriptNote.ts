@@ -1,4 +1,13 @@
-import type { Session } from "../src/domain/Session.ts"
+import { turnsOf } from "../src/domain/Capture.ts"
+import type { Segment, Session } from "../src/domain/Session.ts"
+
+const quoted = (segment: Segment) =>
+  `> ${
+    turnsOf(segment)
+      .map((turn) => (turn.speaker === null ? turn.text : `**${turn.speaker}:** ${turn.text}`))
+      .join("\n\n")
+      .replace(/\n/g, "\n> ")
+  }`
 
 export const transcriptNote = (session: Session) => {
   const nl = session.language === "nl"
@@ -6,9 +15,7 @@ export const transcriptNote = (session: Session) => {
   const date = new Date(session.createdAt).toISOString().slice(0, 10)
   const discussion = session.transcript.filter((s) => s.kind === "discussion")
   const questions = session.questions.map((q, i) => {
-    const answers = session.transcript.filter((s) => s.questionId === q.id).map((s) =>
-      `> ${s.text.replace(/\n/g, "\n> ")}`
-    )
+    const answers = session.transcript.filter((s) => s.questionId === q.id).map(quoted)
     const status = q.status === "skipped"
       ? (nl ? "_overgeslagen_" : "_skipped_")
       : answers.join("\n>\n") || (nl ? "_geen antwoord_" : "_no answer_")
@@ -25,7 +32,7 @@ export const transcriptNote = (session: Session) => {
     "",
     `<details><summary>${nl ? "Vrije discussie" : "Open discussion"}</summary>`,
     "",
-    discussion.map((s) => `> ${s.text.replace(/\n/g, "\n> ")}`).join("\n>\n") || "_—_",
+    discussion.map(quoted).join("\n>\n") || "_—_",
     "",
     "</details>",
     "",

@@ -1,10 +1,13 @@
 import { Query } from "@effect/ui"
-import { Schema } from "effect"
+import { Effect, Schema } from "effect"
+import { Capture, Transcriber } from "./Capture.ts"
+import { Provider } from "./Provider.ts"
 
 export const Language = Schema.Literals(["nl", "en"])
 export type Language = typeof Language.Type
 
 export const Issue = Schema.Struct({
+  provider: Provider.pipe(Schema.withDecodingDefaultKey(Effect.succeed("gitlab"))),
   webUrl: Schema.String,
   projectPath: Schema.String,
   iid: Schema.Finite,
@@ -25,7 +28,8 @@ export const Segment = Schema.Struct({
   kind: SegmentKind,
   questionId: Schema.NullOr(Schema.String),
   text: Schema.String,
-  durationMs: Schema.Finite
+  durationMs: Schema.Finite,
+  speakers: Schema.optionalKey(Schema.Array(Schema.String))
 })
 export type Segment = typeof Segment.Type
 
@@ -79,7 +83,8 @@ export const Session = Schema.Struct({
   questions: Schema.Array(Question),
   agent: Agent,
   draft: Schema.NullOr(Draft),
-  publishedAt: Schema.NullOr(Schema.String)
+  publishedAt: Schema.NullOr(Schema.String),
+  capture: Schema.optionalKey(Schema.NullOr(Capture))
 })
 export type Session = typeof Session.Type
 
@@ -96,9 +101,9 @@ export const SessionSummary = Schema.Struct({
 export type SessionSummary = typeof SessionSummary.Type
 
 export const Config = Schema.Struct({
-  gitlabConfigured: Schema.Boolean,
-  hexAvailable: Schema.Boolean,
-  hexDetail: Schema.String,
+  provider: Provider,
+  trackerConfigured: Schema.Boolean,
+  transcriber: Transcriber,
   defaultRepoPath: Schema.String
 })
 export type Config = typeof Config.Type

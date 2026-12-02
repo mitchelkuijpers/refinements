@@ -18,6 +18,9 @@ export class Api extends Context.Service<Api, {
     durationMs: number,
     questionId: string | null
   ): Effect.Effect<Session, ApiError>
+  startCapture(id: string, questionId: string | null): Effect.Effect<Session, ApiError>
+  importCapture(id: string): Effect.Effect<Session, ApiError>
+  cancelCapture(id: string): Effect.Effect<Session, ApiError>
   addNote(id: string, text: string, questionId: string | null): Effect.Effect<Session, ApiError>
   grill(id: string): Effect.Effect<Session, ApiError>
   draft(id: string): Effect.Effect<Session, ApiError>
@@ -63,6 +66,9 @@ export class Api extends Context.Service<Api, {
               }))
             )
           ),
+        startCapture: (id, question) => call(sessions.startCapture({ ...params(id), payload: { question } })),
+        importCapture: (id) => call(sessions.importCapture(params(id))),
+        cancelCapture: (id) => call(sessions.cancelCapture(params(id))),
         addNote: (id, text, question) => call(sessions.note({ ...params(id), payload: { text, question } })),
         grill: (id) => call(sessions.grill(params(id))),
         draft: (id) => call(sessions.draft(params(id))),

@@ -1,6 +1,6 @@
 import { Config, Context, Duration, Effect, FileSystem, Layer, Option, Path, Ref, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import { HexError } from "../src/domain/Api.ts"
+import { TranscriberError } from "../src/domain/Api.ts"
 
 export interface HexStatus {
   readonly available: boolean
@@ -9,7 +9,7 @@ export interface HexStatus {
 
 export class Hex extends Context.Service<Hex, {
   readonly status: Effect.Effect<HexStatus>
-  readonly transcribe: (audio: Uint8Array, mime: string) => Effect.Effect<string, HexError>
+  readonly transcribe: (audio: Uint8Array, mime: string) => Effect.Effect<string, TranscriberError>
 }>()("refinements/Hex") {
   static readonly layer = Layer.effect(
     Hex,
@@ -43,7 +43,7 @@ export class Hex extends Context.Service<Hex, {
           const file = yield* bin
           const handle = yield* spawner.spawn(ChildProcess.make(file, args)).pipe(
             Effect.mapError(() =>
-              new HexError({
+              new TranscriberError({
                 message: `Can't find the hex CLI (${file}). Install Hex in Applications, or set HEX_BIN.`
               })
             )
@@ -57,7 +57,7 @@ export class Hex extends Context.Service<Hex, {
           Effect.scoped,
           Effect.timeoutOrElse({
             duration: timeout,
-            orElse: () => Effect.fail(new HexError({ message: "Hex took too long." }))
+            orElse: () => Effect.fail(new TranscriberError({ message: "Hex took too long." }))
           })
         )
 
@@ -90,11 +90,13 @@ export class Hex extends Context.Service<Hex, {
               "10 minutes"
             )
             if (code === noSpeechExitCode) return ""
-            if (code !== 0) return yield* new HexError({ message: stderr || `hex transcribe exited with ${code}` })
+            if (code !== 0) {
+              return yield* new TranscriberError({ message: stderr || `hex transcribe exited with ${code}` })
+            }
             return stdout
           },
           Effect.scoped,
-          Effect.catchTag("PlatformError", (error) => Effect.fail(new HexError({ message: error.message })))
+          Effect.catchTag("PlatformError", (error) => Effect.fail(new TranscriberError({ message: error.message })))
         )
       })
     })

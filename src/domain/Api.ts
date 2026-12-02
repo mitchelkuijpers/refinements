@@ -21,23 +21,34 @@ export class NoSpeech
   extends Schema.TaggedError<NoSpeech, { readonly brand: unique symbol }>()("NoSpeech", {}, { httpApiStatus: 422 })
 {
   override get message() {
-    return "Hex didn't hear any speech in that recording."
+    return "No speech was heard in that recording."
   }
 }
 
-export class GitLabError extends Schema.TaggedError<GitLabError, { readonly brand: unique symbol }>()("GitLabError", {
-  message: Schema.String
-}, { httpApiStatus: 502 }) {}
+export class IssueTrackerError
+  extends Schema.TaggedError<IssueTrackerError, { readonly brand: unique symbol }>()("IssueTrackerError", {
+    message: Schema.String
+  }, { httpApiStatus: 502 })
+{}
 
 export class ClaudeError extends Schema.TaggedError<ClaudeError, { readonly brand: unique symbol }>()("ClaudeError", {
   message: Schema.String
 }, { httpApiStatus: 502 }) {}
 
-export class HexError extends Schema.TaggedError<HexError, { readonly brand: unique symbol }>()("HexError", {
-  message: Schema.String
-}, { httpApiStatus: 502 }) {}
+export class TranscriberError
+  extends Schema.TaggedError<TranscriberError, { readonly brand: unique symbol }>()("TranscriberError", {
+    message: Schema.String
+  }, { httpApiStatus: 502 })
+{}
 
-export const ServerError = Schema.Union([BadRequest, SessionNotFound, NoSpeech, GitLabError, ClaudeError, HexError])
+export const ServerError = Schema.Union([
+  BadRequest,
+  SessionNotFound,
+  NoSpeech,
+  IssueTrackerError,
+  ClaudeError,
+  TranscriberError
+])
 export type ServerError = typeof ServerError.Type
 
 const sessionId = { id: Schema.String }
@@ -47,17 +58,17 @@ export class SystemGroup extends HttpApiGroup.make("system")
   .add(HttpApiEndpoint.get("projects", "/projects", {
     query: { search: Schema.String },
     success: Schema.Array(Project),
-    error: GitLabError
+    error: IssueTrackerError
   }))
   .add(HttpApiEndpoint.get("backlog", "/backlog", {
     query: { project: Schema.String },
     success: Backlog,
-    error: [BadRequest, GitLabError]
+    error: [BadRequest, IssueTrackerError]
   }))
   .add(HttpApiEndpoint.post("triage", "/triage", {
     payload: Schema.Struct({ project: Schema.String, language: Language }),
     success: Triage,
-    error: [GitLabError, ClaudeError]
+    error: [IssueTrackerError, ClaudeError]
   }))
 {}
 
@@ -66,7 +77,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
   .add(HttpApiEndpoint.post("create", "/sessions", {
     payload: Schema.Struct({ issue: Schema.String, repoPath: Schema.String, language: Language }),
     success: Session,
-    error: GitLabError
+    error: IssueTrackerError
   }))
   .add(HttpApiEndpoint.get("get", "/sessions/:id", {
     params: sessionId,
@@ -82,7 +93,23 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
     },
     payload: Schema.Uint8Array.pipe(HttpApiSchema.asUint8Array()),
     success: Session,
-    error: [SessionNotFound, NoSpeech, HexError]
+    error: [SessionNotFound, BadRequest, NoSpeech, TranscriberError]
+  }))
+  .add(HttpApiEndpoint.post("startCapture", "/sessions/:id/capture", {
+    params: sessionId,
+    payload: Schema.Struct({ question: Schema.NullOr(Schema.String) }),
+    success: Session,
+    error: [SessionNotFound, BadRequest, TranscriberError]
+  }))
+  .add(HttpApiEndpoint.post("importCapture", "/sessions/:id/capture/import", {
+    params: sessionId,
+    success: Session,
+    error: [SessionNotFound, BadRequest, NoSpeech, TranscriberError]
+  }))
+  .add(HttpApiEndpoint.delete("cancelCapture", "/sessions/:id/capture", {
+    params: sessionId,
+    success: Session,
+    error: SessionNotFound
   }))
   .add(HttpApiEndpoint.post("note", "/sessions/:id/notes", {
     params: sessionId,
@@ -120,7 +147,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
   .add(HttpApiEndpoint.post("publish", "/sessions/:id/publish", {
     params: sessionId,
     success: Session,
-    error: [SessionNotFound, BadRequest, GitLabError]
+    error: [SessionNotFound, BadRequest, IssueTrackerError]
   }))
 {}
 

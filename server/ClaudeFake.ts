@@ -1,5 +1,6 @@
 import { Effect, Layer } from "effect"
 import type { Triage } from "../src/domain/Project.ts"
+import { providerName } from "../src/domain/Provider.ts"
 import type { Draft, Language, Session } from "../src/domain/Session.ts"
 import { Claude, type GrillOutput, type OnActivity, type TriageInput } from "./Claude.ts"
 
@@ -74,8 +75,8 @@ const grill = (session: Session, onActivity: OnActivity) =>
           {
             question: t(
               language,
-              "Wat moet er in GitLab staan als een antwoord later verandert?",
-              "What should GitLab show when an answer changes later?"
+              `Wat moet er in ${providerName(session.issue.provider)} staan als een antwoord later verandert?`,
+              `What should ${providerName(session.issue.provider)} show when an answer changes later?`
             ),
             why: t(
               language,
