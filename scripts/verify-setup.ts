@@ -1,17 +1,20 @@
 import { NodeServices } from "@effect/platform-node"
 import { ConfigProvider, Effect, Exit, Scope } from "effect"
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { createServer as createHttpServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
+import { chromium } from "playwright"
+import { createServer as createVite } from "vite"
 import { makeNodeHandler } from "../server/Http.ts"
 import { Launch, type LaunchInfo } from "../server/Launch.ts"
 import { type Detected, detectProject } from "../server/ProjectFromCheckout.ts"
 import type { Config, Session } from "../src/domain/Session.ts"
 import type { Setup } from "../src/domain/Setup.ts"
 
+const OUT = "test-results/setup"
 const only = process.argv[2]
 
 const failures: Array<string> = []
@@ -144,10 +147,31 @@ const startGitHubStub = async () => {
     html_url: "https://github.com/acme/app/issues/1",
     user: { login: "octocat" }
   }
-  const server = createHttpServer((req, res) => {
+  const server = createHttpServer(async (req, res) => {
     const path = req.url ?? ""
     requests.push({ path, authorization: req.headers.authorization ?? "" })
     res.writeHead(200, { "content-type": "application/json" })
+    if (path === "/graphql") {
+      let body = ""
+      for await (const chunk of req) body += chunk
+      res.end(
+        JSON.stringify(
+          body.includes("viewer")
+            ? {
+              data: {
+                viewer: {
+                  repositories: {
+                    pageInfo: { hasNextPage: false, endCursor: null },
+                    nodes: [{ name: "shop", nameWithOwner: "acme/shop", owner: { login: "acme" } }]
+                  }
+                }
+              }
+            }
+            : { data: { r0: { issues: { totalCount: 3 } } } }
+        )
+      )
+      return
+    }
     res.end(
       JSON.stringify(path.startsWith("/repos/acme/app/issues/1?") || path === "/repos/acme/app/issues/1" ? issue : [])
     )
@@ -526,6 +550,221 @@ const verifyClaude = async () => {
   await both.close()
 }
 
+const browserSession = async (settings: Record<string, string>) => {
+  const stubs = await cliStubs()
+  const github = await startGitHubStub()
+  Object.assign(process.env, { DATA_DIR: newDataDir(), REPO_PATH: process.cwd(), GITHUB_API_URL: github.url }, settings)
+  const vite = await createVite({ server: { port: 0, host: "127.0.0.1" }, logLevel: "error" })
+  await vite.listen()
+  const base = vite.resolvedUrls!.local[0]!.replace(/\/$/, "")
+  const browser = await chromium.launch({
+    args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"]
+  })
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 900 },
+    colorScheme: "dark",
+    permissions: ["microphone"]
+  })
+  const page = await context.newPage()
+  page.on("pageerror", (error) => failures.push(`page error: ${error.message}`))
+  const shot = async (name: string) => {
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await page.waitForTimeout(700)
+    await page.screenshot({ path: `${OUT}/${name}.png`, fullPage: true })
+    await page.emulateMedia({ colorScheme: "light" })
+    await page.waitForTimeout(300)
+    await page.screenshot({ path: `${OUT}/${name}-light.png`, fullPage: true })
+    await page.emulateMedia({ colorScheme: "dark" })
+  }
+  const seen = (selector: string, text?: string, timeout = 15_000) =>
+    (text === undefined ? page.locator(selector) : page.locator(selector, { hasText: text })).first()
+      .waitFor({ timeout }).then(() => true, () => false)
+  const row = (label: string) => page.locator(".setup-row", { has: page.locator(".setup-label", { hasText: label }) })
+  const rowText = async (label: string) => (await row(label).first().textContent().catch(() => "")) ?? ""
+  const status = async () => (await page.locator(".topbar-status").innerText()).trim()
+  const start = page.getByRole("button", { name: /Start refining|Back to refining/ })
+  const path = () => new URL(page.url()).pathname
+  return {
+    base,
+    page,
+    stubs,
+    shot,
+    seen,
+    row,
+    rowText,
+    status,
+    start,
+    path,
+    close: async () => {
+      await browser.close()
+      await vite.close()
+      await github.close()
+      stubs.remove()
+      for (const name of Object.keys(settings)) delete process.env[name]
+    }
+  }
+}
+
+const verifyBrowser = async () => {
+  console.log("\nBrowser: signing in, no Claude login, no Hex (the real page against the real server)")
+  await rm(OUT, { recursive: true, force: true })
+  await mkdir(OUT, { recursive: true })
+  const hexFile = join(work, "hex-installed-later")
+  const t = await browserSession({ CLAUDE_CONFIG_DIR: noClaudeLogin, HEX_BIN: hexFile })
+  const { page, base } = t
+
+  await page.goto(base, { waitUntil: "networkidle" })
+  check(
+    "nothing configured: / shows the setup screen",
+    await t.seen(".setup .pick-heading", "Before the team sits down")
+  )
+  check("the top bar says Not signed in", (await t.status()) === "Not signed in")
+  const tracker = await t.rowText("Issue tracker")
+  check(
+    "GitHub and GitLab are offered with their login commands",
+    (await page.locator(".setup-choice").count()) === 2 && tracker.includes("GitHub") && tracker.includes("GitLab") &&
+      tracker.includes("gh auth login") && tracker.includes("glab auth login"),
+    tracker
+  )
+  const [left, right] = await Promise.all([
+    page.locator(".setup-choice").nth(0).boundingBox(),
+    page.locator(".setup-choice").nth(1).boundingBox()
+  ])
+  check("…side by side", left !== null && right !== null && Math.abs(left.y - right.y) < 4 && right.x > left.x, {
+    left,
+    right
+  })
+  check("Start refining is disabled", await t.start.isDisabled())
+  await page.goto(`${base}/repos/acme/shop`, { waitUntil: "networkidle" })
+  check(
+    "a repository URL shows the setup screen too",
+    await t.seen(".setup .pick-heading", "Before the team sits down") && (await page.locator(".repo-bar").count()) === 0
+  )
+  check("…and keeps the URL", t.path() === "/repos/acme/shop", page.url())
+  check("…with Start refining still disabled", await t.start.isDisabled())
+  await t.shot("1-nothing-configured")
+
+  await t.stubs.logIn("gh")
+  await page.getByRole("button", { name: "Check again" }).click()
+  check(
+    "after gh logs in, Check again turns the issue tracker ready",
+    await t.seen(".setup-row.tone-ok .setup-state", "Ready") &&
+      (await t.rowText("Issue tracker")).includes("signed in"),
+    await t.rowText("Issue tracker")
+  )
+  check("Start refining is enabled", await t.start.isEnabled())
+  const claude = await t.rowText("Claude")
+  check(
+    "no Claude login: the Claude row shows the fix",
+    claude.includes("Action needed") && claude.includes("claude") && claude.includes("ANTHROPIC_API_KEY"),
+    claude
+  )
+  await page.locator(".topbar-status", { hasText: "Claude not ready" }).waitFor({ timeout: 5000 }).catch(() => {})
+  check("the top bar then says Claude is not ready", (await t.status()) === "Claude not ready", await t.status())
+  await t.shot("2-signed-in-claude-missing")
+
+  const transcriber = await t.rowText("Transcriber")
+  check(
+    "no Hex: the transcriber row says so and that typed notes still work",
+    transcriber.includes("Not installed") && transcriber.includes("Hex isn't installed") &&
+      transcriber.includes("Typed notes still work"),
+    transcriber
+  )
+  check("…and there is no microphone row", (await t.row("Microphone").count()) === 0)
+  await t.shot("3-hex-not-installed")
+
+  await page.getByRole("radio", { name: "English" }).click()
+  await t.start.click()
+  check(
+    "English and Start refining lead to the page the user came for",
+    await t.seen(".pick-heading", "All refined.") && t.path() === "/repos/acme/shop" &&
+      (await page.locator(".setup").count()) === 0,
+    page.url()
+  )
+  await page.reload({ waitUntil: "networkidle" })
+  check(
+    "a reload stays there",
+    await t.seen(".repo-bar") && (await page.locator(".setup").count()) === 0 && t.path() === "/repos/acme/shop",
+    page.url()
+  )
+  await page.goto(`${base}/setup`, { waitUntil: "networkidle" })
+  await t.seen(".setup-row")
+  check("/setup later: the button leads back", (await t.start.innerText()).trim() === "Back to refining")
+  check(
+    "…and the language is the stored one",
+    (await page.getByRole("radio", { name: "English" }).getAttribute("aria-checked")) === "true" &&
+      (await page.getByRole("radio", { name: "Nederlands" }).getAttribute("aria-checked")) === "false"
+  )
+  check("…and the language row says Saved", (await t.rowText("Ticket language")).includes("Saved"))
+  await t.start.click()
+  check("…and Back to refining returns to the home page", await t.seen(".pick-heading", "What are we refining today?"))
+  await t.close()
+
+  const ready = spawnSync(process.execPath, [process.argv[1]!, "browser-ready"], { stdio: "inherit" })
+  check(
+    "the everything-ready scenario passes (it needs a server of its own)",
+    ready.status === 0,
+    `exit ${ready.status}`
+  )
+}
+
+const verifyBrowserReady = async () => {
+  console.log("\nBrowser: everything ready (a stub hex, a fake microphone and an API key)")
+  await mkdir(OUT, { recursive: true })
+  const hex = await hexStub("hex", `if [ "$1" = "--version" ]; then echo "hex 0.0-stub"; exit 0; fi`)
+  const t = await browserSession({
+    CLAUDE_CONFIG_DIR: noClaudeLogin,
+    HEX_BIN: hex,
+    ANTHROPIC_API_KEY: "sk-ant-verify-setup"
+  })
+  const { page, base } = t
+  await t.stubs.logIn("gh")
+
+  await page.goto(base, { waitUntil: "networkidle" })
+  await t.seen(".setup .pick-heading", "Before the team sits down")
+  check(
+    "with a language still to choose, the first visit gates the home page",
+    (await t.start.innerText()).trim() === "Start refining"
+  )
+  check("a working hex: the transcriber row is ready", await t.seen(".setup-row.tone-ok", "Transcriber"))
+  check("…and a microphone row appears", (await t.row("Microphone").count()) === 1)
+  await page.getByRole("button", { name: "Test microphone" }).click()
+  check(
+    "the microphone test records and shows what Hex heard",
+    await t.seen(".setup-heard q", "Heard ", 20_000) &&
+      /^.?Heard \d+ bytes.?$/.test(await page.locator(".setup-heard q").innerText()),
+    await page.locator(".setup-mic").innerText().catch(() => "")
+  )
+  check("…and the microphone row says Works", (await t.rowText("Microphone")).includes("Works"))
+  await t.shot("4-microphone-heard")
+
+  const claude = await t.rowText("Claude")
+  check("with an API key and no login, Claude is ready", claude.includes("Ready") && claude.includes("API key"), claude)
+  check(
+    "the Claude row reads cleanly, without a repeated word",
+    !/\b(\w+) \1\b/i.test(
+      ((await t.row("Claude").first().innerText()) ?? "").replace(/\.+/g, " ")
+    ),
+    await t.row("Claude").first().innerText()
+  )
+  check("the top bar status reads Ready", (await t.status()) === "Ready", await t.status())
+  check(
+    "the summary says everything is ready",
+    (await page.locator(".setup-summary").innerText()).includes("Everything is ready")
+  )
+  await t.shot("5-everything-ready")
+
+  await page.getByRole("radio", { name: "English" }).click()
+  await t.start.click()
+  await t.seen(".pick-heading", "What are we refining today?")
+  check("English and Start refining lead to the home page", t.path() === "/")
+  check("the home page keeps the Ready status in the top bar", (await t.status()) === "Ready")
+  await t.shot("6-home-with-status")
+  await page.locator(".topbar-status").click()
+  check("…which links to /setup", await t.seen(".setup .pick-heading") && t.path() === "/setup")
+  await t.close()
+}
+
 const parts: Record<string, () => Promise<void>> = {
   nothing: verifyNothingConfigured,
   swap: verifySwap,
@@ -535,10 +774,12 @@ const parts: Record<string, () => Promise<void>> = {
   transcriber: verifyTranscriber,
   language: verifyLanguage,
   demo: verifyDemo,
-  claude: verifyClaude
+  claude: verifyClaude,
+  browser: verifyBrowser,
+  "browser-ready": verifyBrowserReady
 }
 
-const chosen = only === undefined ? Object.keys(parts) : [only]
+const chosen = only === undefined ? Object.keys(parts).filter((name) => name !== "browser-ready") : [only]
 const unknown = chosen.filter((name) => parts[name] === undefined)
 if (unknown.length > 0) {
   console.error(`Unknown part “${unknown.join(", ")}”. Use one of: ${Object.keys(parts).join(", ")}.`)
@@ -546,6 +787,7 @@ if (unknown.length > 0) {
 }
 for (const name of chosen) await parts[name]!()
 await rm(work, { recursive: true, force: true })
+if (only === "browser-ready") process.exit(failures.length === 0 ? 0 : 1)
 console.log(
   failures.length === 0
     ? "\nThe setup check passes."
