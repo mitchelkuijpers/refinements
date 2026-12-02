@@ -219,6 +219,9 @@ importers:
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
+      undici:
+        specifier: ^8.14.0
+        version: 8.14.0
       vite:
         specifier: ^8.4.0
         version: 8.4.0(@types/node@25.9.12)

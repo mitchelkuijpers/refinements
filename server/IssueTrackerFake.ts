@@ -131,6 +131,7 @@ export const layer = Layer.effect(
 
     return IssueTracker.of({
       provider,
+      host: provider === "github" ? "github.example" : "gitlab.example",
       configured: true,
       labels,
       fetchIssue: (reference) =>

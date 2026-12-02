@@ -1,6 +1,6 @@
 import { transcriberName } from "#domain/Capture"
 import type { Project } from "#domain/Project"
-import { tokenSetting } from "#domain/Provider"
+import { signInHint } from "#domain/Provider"
 import { ApiError, Session, SessionsTag, type SessionSummary } from "#domain/Session"
 import { GetConfig } from "#queries/GetConfig"
 import { ListProjects } from "#queries/ListProjects"
@@ -115,7 +115,9 @@ export const HomePageNoDeps = Html.component({
       h.p.class("pick-step").children("Which repository?"),
       h.h1.class("pick-heading").children("What are we refining today?"),
       config !== null && !config.trackerConfigured &&
-        h.p.class("banner error").children(`Set ${tokenSetting(config.provider)} in .env to see your ${noun}.`),
+        h.p.class("banner error").children(
+          `Not signed in: ${signInHint(config.provider)} in .env, then restart to see your ${noun}.`
+        ),
       h.input.class("pick-search").attrs({
         type: "search",
         placeholder: `Search ${noun}…`,

@@ -84,7 +84,9 @@ export class Refinements extends Context.Service<Refinements, {
 
       const now = Effect.map(Effect.clockWith((clock) => clock.currentTimeMillis), (ms) => new Date(ms).toISOString())
 
-      const here = (session: StoredSession) => session.issue.provider === tracker.provider
+      const hostOf = (session: StoredSession) => URL.parse(session.issue.webUrl)?.host.toLowerCase() ?? ""
+      const here = (session: StoredSession) =>
+        session.issue.provider === tracker.provider && hostOf(session) === tracker.host.toLowerCase()
 
       const isSameLocalDay = (iso: string | null, today: string) =>
         iso !== null && new Date(iso).toDateString() === new Date(today).toDateString()
@@ -473,11 +475,18 @@ export class Refinements extends Context.Service<Refinements, {
             })
           }
           if (!session.draft) return yield* new BadRequest({ message: "Draft the refined ticket first." })
-          if (!here(session)) {
+          if (session.issue.provider !== tracker.provider) {
             return yield* new BadRequest({
               message: `This session belongs to ${providerName(session.issue.provider)}, and this instance works with ${
                 providerName(tracker.provider)
               }. Set ISSUE_TRACKER=${session.issue.provider} and restart to publish it.`
+            })
+          }
+          if (!here(session)) {
+            return yield* new BadRequest({
+              message: `This session's issue is on ${
+                hostOf(session)
+              }, and this instance works with ${tracker.host}. Restart it for ${hostOf(session)} to publish it.`
             })
           }
           const { iid, projectPath } = session.issue

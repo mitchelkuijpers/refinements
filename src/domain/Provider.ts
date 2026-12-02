@@ -5,4 +5,5 @@ export type Provider = typeof Provider.Type
 
 export const providerName = (provider: Provider) => (provider === "github" ? "GitHub" : "GitLab")
 
-export const tokenSetting = (provider: Provider) => (provider === "github" ? "GITHUB_TOKEN" : "GITLAB_TOKEN")
+export const signInHint = (provider: Provider) =>
+  provider === "github" ? "run gh auth login, or set GITHUB_TOKEN" : "run glab auth login, or set GITLAB_TOKEN"

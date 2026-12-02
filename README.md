@@ -25,14 +25,16 @@ Every round resumes the same agent session, so what Claude learned about the cod
 
 ## GitLab or GitHub
 
-One running instance works with one issue tracker. `ISSUE_TRACKER=gitlab` or `ISSUE_TRACKER=github` picks it. Without that setting it is GitHub when only `GITHUB_TOKEN` is set, and GitLab otherwise.
+One running instance works with one issue tracker. `ISSUE_TRACKER=gitlab` or `ISSUE_TRACKER=github` picks it. Without that setting it is GitHub when only `GITHUB_TOKEN` is set, GitLab when `GITLAB_TOKEN` is set, and otherwise whichever CLI is logged in (`glab` first, then `gh`).
 
-|                 | GitLab                              | GitHub                                                                                                                    |
-| --------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| Token           | `GITLAB_TOKEN` with the `api` scope | `GITHUB_TOKEN`: classic with the `repo` scope, or fine-grained with Issues (read and write), Contents and Metadata (read) |
-| Self-hosted     | `GITLAB_URL`                        | `GITHUB_URL` for GitHub Enterprise; `GITHUB_API_URL` only when the API isn't at `<url>/api/v3`                            |
-| Issue reference | the URL, or `group/project#123`     | the URL, or `owner/repo#123`                                                                                              |
-| Blockers        | "is blocked by" links (Premium)     | issue dependencies; where GitHub doesn't have them, no blockers are shown                                                 |
+The easiest way to sign in is the tracker's own CLI: `glab auth login` or `gh auth login`. Refinements asks the CLI for the token (it may live in the keychain, and OAuth tokens are refreshed when GitLab or GitHub refuses one), and for the host: `glab`'s default `host` with its `api_protocol` and `subfolder`, or `gh`'s logged-in host, github.com first. A token in `.env` wins over the CLI, but only for its own host: `GITLAB_URL`/`GITHUB_URL`, or gitlab.com/github.com when those aren't set. The CLI's host always goes with the CLI's token. Requests use `glab`'s per-host `proxy`, `ca_cert` and `skip_tls_verify`; otherwise they follow `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`, which is all `gh` uses. Cloning uses the same settings.
+
+|                 | GitLab                                                    | GitHub                                                                                                                                        |
+| --------------- | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Sign in         | `glab auth login`, or `GITLAB_TOKEN` with the `api` scope | `gh auth login`, or `GITHUB_TOKEN`: classic with the `repo` scope, or fine-grained with Issues (read and write), Contents and Metadata (read) |
+| Self-hosted     | `glab`'s host, or `GITLAB_URL`                            | `gh`'s host, `GH_HOST`, or `GITHUB_URL` for GitHub Enterprise; `GITHUB_API_URL` only when the API isn't at `<url>/api/v3`                     |
+| Issue reference | the URL, or `group/project#123`                           | the URL, or `owner/repo#123`                                                                                                                  |
+| Blockers        | "is blocked by" links (Premium)                           | issue dependencies; where GitHub doesn't have them, no blockers are shown                                                                     |
 
 On GitHub, pull requests are never listed or opened, archived repositories and ones without issues are left out, repositories are sorted by their last push, and the search looks through your 1,000 most recently pushed repositories.
 
@@ -62,14 +64,25 @@ refinements                                 # http://localhost:5180, opens the b
 
 Needs Node 22.12+, [Hex](https://github.com/anomalyco/hex) in Applications (or its `hex` CLI on `PATH`, or `HEX_BIN`) or Biscotti (`TRANSCRIBER=biscotti`), and Claude credentials (`ANTHROPIC_API_KEY` or a Claude Code login). The home page shows whether the transcriber and the issue tracker are reachable. Each [release](https://github.com/mitchelkuijpers/refinements/releases) has its own install line; the same command updates.
 
-The first run creates `~/.config/refinements/.env` from `.env.example`: set `GITLAB_TOKEN` or `GITHUB_TOKEN` there and start it again. Sessions and project checkouts go to `~/.local/share/refinements`. `refinements --demo` runs it without an issue tracker or Claude (its sessions are kept apart; with `TRANSCRIBER=biscotti` it also plays a scripted Biscotti, unless `BISCOTTI_MCP_URL` is set), and `refinements --help` lists the options.
+Sign in with `glab auth login` or `gh auth login`. The first run creates `~/.config/refinements/.env` from `.env.example` for everything else; a `GITLAB_TOKEN` or `GITHUB_TOKEN` set there wins over the CLI. Sessions and project checkouts go to `~/.local/share/refinements`. `refinements --demo` runs it without an issue tracker or Claude (its sessions are kept apart; with `TRANSCRIBER=biscotti` it also plays a scripted Biscotti, unless `BISCOTTI_MCP_URL` is set), and `refinements --help` lists the options.
+
+## Start it in a project
+
+Run `refinements` inside a git checkout and it opens on that project's tickets. It reads the `origin` remote (or the first remote) and works out the tracker:
+
+1. github.com and `*.ghe.com` are GitHub, gitlab.com is GitLab;
+2. otherwise a `.gitlab-ci.yml` or `.github/workflows` in the checkout;
+3. otherwise `gitlab` or `github` in the host name;
+4. otherwise the CLI that is logged in to that host (`gh` or `glab`).
+
+The tracker then talks to that host, and the browser opens on the project instead of the list; **Change** still shows them all. Claude reads a fresh clone, not your working copy. An `ISSUE_TRACKER`, `GITLAB_URL` or `GITHUB_URL` that points elsewhere wins: the startup output says so and you get the full list. `refinements --no-project` ignores the checkout.
 
 ## Develop it
 
 ```sh
 mise install           # Node 26, pnpm and hk, from mise.toml
 mise run setup         # packages, Playwright's Chromium, .env from the example, git hooks
-                       # then set GITLAB_TOKEN (scope: api) or GITHUB_TOKEN in .env
+                       # then glab auth login or gh auth login (or a token in .env)
 mise run dev           # http://localhost:5180
 ```
 

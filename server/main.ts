@@ -5,10 +5,12 @@ import { HttpRouter, HttpServer, HttpStaticServer } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { createServer } from "node:http"
 import { homedir } from "node:os"
-import { providerName, tokenSetting } from "../src/domain/Provider.ts"
+import { providerName, signInHint } from "../src/domain/Provider.ts"
+import { loginFor } from "./CliLogin.ts"
 import { DemoMode } from "./Demo.ts"
 import { ApiRoutes } from "./Http.ts"
-import { ProviderConfig } from "./IssueTracker.ts"
+import { ProviderConfig, resolveProvider } from "./IssueTracker.ts"
+import { type CheckoutProject, type Detected, detectProject } from "./ProjectFromCheckout.ts"
 
 const PackageJson = Schema.fromJsonString(Schema.Struct({ version: Schema.String }))
 
@@ -40,6 +42,10 @@ const main = Effect.gen(function*() {
       Flag.withDescription("host to listen on (default localhost, or HOST)"),
       Flag.optional
     ),
+    project: Flag.Boolean("project").pipe(
+      Flag.withDefault(true),
+      Flag.withDescription("start on the project of the git checkout you are in (--no-project to list them all)")
+    ),
     open: Flag.Boolean("open").pipe(
       Flag.withDefault(true),
       Flag.withDescription("open the browser (--no-open to skip)")
@@ -54,22 +60,31 @@ const main = Effect.gen(function*() {
         yield* ConfigProvider.fromDotEnv({ path: configFile })
       )
       const demo = flags.demo || (yield* DemoMode.parse(envThenFile))
+      const detected: Detected = demo || !flags.project
+        ? { _tag: "None" }
+        : yield* detectProject(process.cwd()).pipe(Effect.provideService(ConfigProvider.ConfigProvider, envThenFile))
+      const project = detected._tag === "Found" ? Option.some(detected.project) : Option.none<CheckoutProject>()
       const flagsThenEnvThenFile = ConfigProvider.fromUnknown(flags.demo ? { DEMO: "1" } : {}).pipe(
         ConfigProvider.orElse(envThenFile),
         ConfigProvider.orElse(ConfigProvider.fromUnknown({
           DATA_DIR: demo ? path.join(dataDir, "demo") : dataDir,
-          REPOS_DIR: path.join(dataDir, "repos")
+          REPOS_DIR: path.join(dataDir, "repos"),
+          ...Option.match(project, {
+            onNone: () => ({}),
+            onSome: ({ host, provider }) => ({ ISSUE_TRACKER: provider, PROJECT_HOST: host })
+          })
         }))
       )
       const port = Option.getOrUndefined(flags.port) ??
         (yield* Config.Port("PORT").pipe(Config.withDefault(5180)).parse(flagsThenEnvThenFile))
       const host = Option.getOrUndefined(flags.host) ??
         (yield* Config.String("HOST").pipe(Config.withDefault("localhost")).parse(flagsThenEnvThenFile))
-      const provider = yield* ProviderConfig.parse(flagsThenEnvThenFile)
-      const tokenSet = yield* Config.String(tokenSetting(provider)).pipe(
-        Config.withDefault(""),
-        Config.map((token) => token !== "")
-      ).parse(flagsThenEnvThenFile)
+      const { provider, signedIn } = demo
+        ? { provider: yield* ProviderConfig.parse(flagsThenEnvThenFile), signedIn: true }
+        : yield* Effect.gen(function*() {
+          const provider = yield* resolveProvider
+          return { provider, signedIn: (yield* loginFor(provider)).configured }
+        }).pipe(Effect.provideService(ConfigProvider.ConfigProvider, flagsThenEnvThenFile))
 
       const Static = Layer.mergeAll(
         HttpStaticServer.layer({
@@ -81,12 +96,30 @@ const main = Effect.gen(function*() {
       )
 
       const url = `http://${host}:${port}`
+      const startUrl = Option.match(project, {
+        onNone: () => url,
+        onSome: ({ projectPath }) => `${url}/repos/${projectPath.split("/").map(encodeURIComponent).join("/")}`
+      })
       const AnnounceOnceListening = Layer.effectDiscard(
         Effect.gen(function*() {
           yield* HttpServer.HttpServer
           yield* Console.log(`Refinements ${url} · ${providerName(provider)}${demo ? " (demo)" : ""}`)
           yield* Console.log(`Settings    ${configFile}`)
-          if (!demo && !tokenSet) yield* Console.log(`            set ${tokenSetting(provider)} there, or try --demo`)
+          if (!signedIn) {
+            yield* Console.log(`            not signed in: ${signInHint(provider)} in the file above, or try --demo`)
+          }
+          if (detected._tag === "Found") {
+            const { because, host: projectHost, projectPath } = detected.project
+            yield* Console.log(`Project     ${projectPath} on ${projectHost} (recognised by ${because})`)
+          }
+          if (detected._tag === "Ignored") {
+            const { projectPath, provider: projectProvider } = detected.project
+            yield* Console.log(
+              `Checkout    ${projectPath} is a ${
+                providerName(projectProvider)
+              } project, but ${detected.reason}; listing all ${provider === "github" ? "repositories" : "projects"}`
+            )
+          }
           if (flags.open) {
             const opener = process.platform === "darwin"
               ? "open"
@@ -94,7 +127,7 @@ const main = Effect.gen(function*() {
               ? "explorer"
               : "xdg-open"
             const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-            yield* spawner.exitCode(ChildProcess.make(opener, [url])).pipe(Effect.ignore, Effect.forkDetach)
+            yield* spawner.exitCode(ChildProcess.make(opener, [startUrl])).pipe(Effect.ignore, Effect.forkDetach)
           }
         })
       )
