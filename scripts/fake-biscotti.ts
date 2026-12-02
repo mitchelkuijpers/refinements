@@ -8,6 +8,7 @@ export interface FakeBiscottiOptions {
   readonly autoStopSeconds?: number
   readonly sse?: boolean
   readonly onboarding?: boolean
+  readonly talkForTitle?: (title: string) => ReadonlyArray<Line>
 }
 
 export type StopMode = "talk" | "silent" | "fail"
@@ -20,7 +21,7 @@ interface Meeting {
   transcript?: { readonly id: string; readonly readyAt: number; readonly lines: ReadonlyArray<Line> }
 }
 
-interface Line {
+export interface Line {
   readonly speaker: number
   readonly name?: string
   readonly at: number
@@ -110,7 +111,7 @@ export const startFakeBiscotti = async (options: FakeBiscottiOptions = {}) => {
       meeting.transcript = {
         id: randomUUID().toUpperCase(),
         readyAt: Date.now() + transcribeMs,
-        lines: mode === "silent" ? [] : TALK
+        lines: mode === "silent" ? [] : (options.talkForTitle?.(meeting.title) ?? TALK)
       }
     }
     return meeting.id
