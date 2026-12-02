@@ -192,6 +192,7 @@ try {
       assert.equal(request.headers.authorization, "Bearer stub-token")
       assert.equal(request.headers["x-github-api-version"], "2022-11-28")
       assert.equal(request.headers.accept, "application/vnd.github+json")
+      assert.equal(request.headers["user-agent"], "refinements")
     }
   })
 

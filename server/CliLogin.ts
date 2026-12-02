@@ -1,5 +1,6 @@
 import { NodeHttpClient } from "@effect/platform-node"
 import { Config, Effect, FileSystem, Option, Redacted, Ref, Schema, Semaphore, Stream } from "effect"
+import { HttpClient, HttpClientRequest } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { EnvHttpProxyAgent, interceptors, ProxyAgent } from "undici"
 import type { Provider } from "../src/domain/Provider.ts"
@@ -232,7 +233,10 @@ export const makeHttpClient = Effect.fnUntraced(function*(network: Network) {
     (agent) => Effect.promise(() => agent.close())
   )
   const followingRedirects = dispatcher.compose(interceptors.redirect({ maxRedirections: 5 }))
-  return yield* NodeHttpClient.makeUndici.pipe(Effect.provideService(NodeHttpClient.Dispatcher, followingRedirects))
+  const client = yield* NodeHttpClient.makeUndici.pipe(
+    Effect.provideService(NodeHttpClient.Dispatcher, followingRedirects)
+  )
+  return HttpClient.mapRequest(client, HttpClientRequest.setHeader("User-Agent", "refinements"))
 })
 
 export interface GitNetwork {
