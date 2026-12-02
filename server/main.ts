@@ -5,10 +5,11 @@ import { HttpRouter, HttpServer, HttpStaticServer } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { createServer } from "node:http"
 import { homedir } from "node:os"
-import { providerName, tokenSetting } from "../src/domain/Provider.ts"
+import { providerName, signInHint } from "../src/domain/Provider.ts"
+import { loginFor } from "./CliLogin.ts"
 import { DemoMode } from "./Demo.ts"
 import { ApiRoutes } from "./Http.ts"
-import { ProviderConfig } from "./IssueTracker.ts"
+import { ProviderConfig, resolveProvider } from "./IssueTracker.ts"
 
 const PackageJson = Schema.fromJsonString(Schema.Struct({ version: Schema.String }))
 
@@ -65,11 +66,12 @@ const main = Effect.gen(function*() {
         (yield* Config.Port("PORT").pipe(Config.withDefault(5180)).parse(flagsThenEnvThenFile))
       const host = Option.getOrUndefined(flags.host) ??
         (yield* Config.String("HOST").pipe(Config.withDefault("localhost")).parse(flagsThenEnvThenFile))
-      const provider = yield* ProviderConfig.parse(flagsThenEnvThenFile)
-      const tokenSet = yield* Config.String(tokenSetting(provider)).pipe(
-        Config.withDefault(""),
-        Config.map((token) => token !== "")
-      ).parse(flagsThenEnvThenFile)
+      const { provider, signedIn } = demo
+        ? { provider: yield* ProviderConfig.parse(flagsThenEnvThenFile), signedIn: true }
+        : yield* Effect.gen(function*() {
+          const provider = yield* resolveProvider
+          return { provider, signedIn: (yield* loginFor(provider)).configured }
+        }).pipe(Effect.provideService(ConfigProvider.ConfigProvider, flagsThenEnvThenFile))
 
       const Static = Layer.mergeAll(
         HttpStaticServer.layer({
@@ -86,7 +88,7 @@ const main = Effect.gen(function*() {
           yield* HttpServer.HttpServer
           yield* Console.log(`Refinements ${url} · ${providerName(provider)}${demo ? " (demo)" : ""}`)
           yield* Console.log(`Settings    ${configFile}`)
-          if (!demo && !tokenSet) yield* Console.log(`            set ${tokenSetting(provider)} there, or try --demo`)
+          if (!signedIn) yield* Console.log(`            not signed in: ${signInHint(provider)} there, or try --demo`)
           if (flags.open) {
             const opener = process.platform === "darwin"
               ? "open"

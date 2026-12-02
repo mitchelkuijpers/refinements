@@ -1,7 +1,8 @@
-import { Config, Effect, Layer, Option, Redacted, Schema } from "effect"
+import { Effect, Layer, Option, Redacted, Schema } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { IssueTrackerError } from "../src/domain/Api.ts"
 import { makeCheckout } from "./Checkout.ts"
+import { gitLabLogin, gitNetwork, makeHttpClient } from "./CliLogin.ts"
 import { type IssueRef, IssueTracker, LabelsConfig } from "./IssueTracker.ts"
 
 export const parseIssueRef = (input: string): Effect.Effect<IssueRef, IssueTrackerError> => {
@@ -61,41 +62,39 @@ const issuePath = (projectPath: string, iid: number) => `/projects/${encodeURICo
 export const layer = Layer.effect(
   IssueTracker,
   Effect.gen(function*() {
-    const base = (yield* Config.String("GITLAB_URL").pipe(Config.withDefault("https://gitlab.com"))).replace(/\/$/, "")
-    const token = yield* Config.Redacted("GITLAB_TOKEN").pipe(
-      Config.option,
-      Effect.map(Option.filter((t) => Redacted.value(t) !== ""))
-    )
+    const login = yield* gitLabLogin
+    const base = login.web
     const labels = yield* LabelsConfig
     const checkout = yield* makeCheckout
+    const git = yield* gitNetwork(login.network)
 
-    const notConfigured = new IssueTrackerError({ message: "GITLAB_TOKEN is not set. Add it to .env and restart." })
-    const client = (yield* HttpClient.HttpClient).pipe(
-      HttpClient.mapRequest(HttpClientRequest.prependUrl(`${base}/api/v4`))
-    )
+    const missingToken = "No GitLab token: run glab auth login, or set GITLAB_TOKEN in .env, and restart."
+    const notConfigured = new IssueTrackerError({ message: missingToken })
+    const client = (yield* makeHttpClient(login.network).pipe(
+      Effect.mapError((error) =>
+        new IssueTrackerError({ message: `Can't read GitLab's CA certificate: ${error.message}` })
+      )
+    )).pipe(HttpClient.mapRequest(HttpClientRequest.prependUrl(`${base}/api/v4`)))
 
-    const execute = (
+    const call = (request: HttpClientRequest.HttpClientRequest, token: Redacted.Redacted) =>
+      client.execute(HttpClientRequest.bearerToken(request, Redacted.value(token))).pipe(
+        Effect.mapError((error) => new IssueTrackerError({ message: `Can't reach GitLab: ${error.message}` }))
+      )
+
+    const execute = Effect.fnUntraced(function*(
       request: HttpClientRequest.HttpClientRequest
-    ): Effect.Effect<HttpClientResponse.HttpClientResponse, IssueTrackerError> =>
-      Option.match(token, {
-        onNone: () => Effect.fail(notConfigured),
-        onSome: (t) =>
-          client.execute(HttpClientRequest.setHeader(request, "PRIVATE-TOKEN", Redacted.value(t))).pipe(
-            Effect.mapError((error) => new IssueTrackerError({ message: `Can't reach GitLab: ${error.message}` })),
-            Effect.filterOrElse(
-              (response) => response.status < 400,
-              (response) =>
-                response.text.pipe(
-                  Effect.orElseSucceed(() => ""),
-                  Effect.flatMap((body) =>
-                    Effect.fail(
-                      new IssueTrackerError({ message: `GitLab answered ${response.status}: ${body.slice(0, 300)}` })
-                    )
-                  )
-                )
-            )
-          )
-      })
+    ): Effect.fn.Return<HttpClientResponse.HttpClientResponse, IssueTrackerError> {
+      const token = yield* login.token
+      if (Option.isNone(token)) return yield* notConfigured
+      let response = yield* call(request, token.value)
+      if (response.status === 401 && (yield* login.renewToken(token.value))) {
+        const renewed = yield* login.token
+        if (Option.isSome(renewed)) response = yield* call(request, renewed.value)
+      }
+      if (response.status < 400) return response
+      const body = yield* response.text.pipe(Effect.orElseSucceed(() => ""))
+      return yield* new IssueTrackerError({ message: `GitLab answered ${response.status}: ${body.slice(0, 300)}` })
+    })
 
     const get = <A>(schema: Schema.ConstraintDecoder<A>, url: string, urlParams?: Record<string, string>) =>
       execute(HttpClientRequest.get(url, urlParams ? { urlParams } : undefined)).pipe(
@@ -112,7 +111,7 @@ export const layer = Layer.effect(
 
     return IssueTracker.of({
       provider: "gitlab",
-      configured: Option.isSome(token),
+      configured: login.configured,
       labels,
       fetchIssue: Effect.fn("GitLab.fetchIssue")(function*(reference) {
         const { iid, projectPath } = yield* parseIssueRef(reference)
@@ -192,14 +191,16 @@ export const layer = Layer.effect(
         )
       }),
       checkoutProject: (projectPath) =>
-        checkout({
-          projectPath,
-          directory: projectPath,
-          remote: `${base}/${projectPath}.git`,
-          username: "oauth2",
-          token,
-          tokenSetting: "GITLAB_TOKEN"
-        })
+        Effect.flatMap(login.token, (token) =>
+          checkout({
+            projectPath,
+            directory: projectPath,
+            remote: `${base}/${projectPath}.git`,
+            username: "oauth2",
+            token,
+            missingToken,
+            git
+          }))
     })
   })
 )

@@ -1,8 +1,9 @@
-import { Config, Context, Effect, Layer } from "effect"
+import { Config, Context, Effect, Layer, Option } from "effect"
 import type { IssueTrackerError } from "../src/domain/Api.ts"
 import type { Blocker } from "../src/domain/Project.ts"
 import type { Provider } from "../src/domain/Provider.ts"
 import type { Draft, Issue } from "../src/domain/Session.ts"
+import { gitHubLogin, gitLabLogin } from "./CliLogin.ts"
 import { DemoMode } from "./Demo.ts"
 
 export interface ProjectInfo {
@@ -36,15 +37,33 @@ export const LabelsConfig = Config.all({
 
 const isSet = (name: string) => Config.String(name).pipe(Config.withDefault(""), Config.map((value) => value !== ""))
 
-export const ProviderConfig: Config.Config<Provider> = Config.all({
+const ProviderSettings: Config.Config<Option.Option<Provider>> = Config.all({
   explicit: Config.Literals(["", "gitlab", "github"], "ISSUE_TRACKER").pipe(Config.withDefault("")),
   gitlabToken: isSet("GITLAB_TOKEN"),
   githubToken: isSet("GITHUB_TOKEN")
 }).pipe(
   Config.map(({ explicit, githubToken, gitlabToken }) =>
-    explicit !== "" ? explicit : githubToken && !gitlabToken ? "github" : "gitlab"
+    explicit !== ""
+      ? Option.some(explicit)
+      : githubToken && !gitlabToken
+      ? Option.some("github")
+      : gitlabToken
+      ? Option.some("gitlab")
+      : Option.none()
   )
 )
+
+export const ProviderConfig: Config.Config<Provider> = ProviderSettings.pipe(
+  Config.map(Option.getOrElse((): Provider => "gitlab"))
+)
+
+export const resolveProvider = Effect.gen(function*() {
+  const settled = yield* ProviderSettings
+  if (Option.isSome(settled)) return settled.value
+  if ((yield* gitLabLogin).configured) return "gitlab"
+  if ((yield* gitHubLogin).configured) return "github"
+  return "gitlab"
+})
 
 export class IssueTracker extends Context.Service<IssueTracker, {
   readonly provider: Provider
@@ -58,8 +77,8 @@ export class IssueTracker extends Context.Service<IssueTracker, {
   readonly checkoutProject: (projectPath: string) => Effect.Effect<string, IssueTrackerError>
 }>()("refinements/IssueTracker") {
   static readonly layer = Layer.unwrap(Effect.gen(function*() {
-    const provider = yield* ProviderConfig
     if (yield* DemoMode) return (yield* Effect.promise(() => import("./IssueTrackerFake.ts"))).layer
+    const provider = yield* resolveProvider
     return provider === "github"
       ? (yield* Effect.promise(() => import("./GitHub.ts"))).layer
       : (yield* Effect.promise(() => import("./GitLab.ts"))).layer

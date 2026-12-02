@@ -8,7 +8,8 @@ export interface CheckoutInput {
   readonly remote: string
   readonly username: string
   readonly token: Option.Option<Redacted.Redacted>
-  readonly tokenSetting: string
+  readonly missingToken: string
+  readonly git: { readonly config: ReadonlyArray<string>; readonly env: Record<string, string> }
 }
 
 export const makeCheckout = Effect.gen(function*() {
@@ -19,17 +20,23 @@ export const makeCheckout = Effect.gen(function*() {
 
   const failed = (error: { readonly message: string }) => new IssueTrackerError({ message: error.message })
 
-  const git = (args: ReadonlyArray<string | Redacted.Redacted>) =>
-    spawner.exitCode(ChildProcess.make("git", args, { stdout: "ignore", stderr: "ignore" }))
-
   return Effect.fn("Checkout.cloneOrPull")(function*(input: CheckoutInput) {
+    const git = (args: ReadonlyArray<string | Redacted.Redacted>) =>
+      spawner.exitCode(
+        ChildProcess.make("git", [...input.git.config, ...args], {
+          stdout: "ignore",
+          stderr: "ignore",
+          env: input.git.env,
+          extendEnv: true
+        })
+      )
     const target = path.resolve(reposDir, input.directory)
     if (yield* fs.exists(path.join(target, ".git")).pipe(Effect.orElseSucceed(() => false))) {
       yield* git(["-C", target, "pull", "--ff-only", "--quiet"]).pipe(Effect.ignore)
       return target
     }
     if (Option.isNone(input.token)) {
-      return yield* new IssueTrackerError({ message: `${input.tokenSetting} is needed to clone the project.` })
+      return yield* new IssueTrackerError({ message: input.missingToken })
     }
     yield* fs.makeDirectory(path.dirname(target), { recursive: true }).pipe(Effect.mapError(failed))
     const withToken = new URL(input.remote)

@@ -1,7 +1,8 @@
 import { Config, Effect, Layer, Option, Redacted, Schema } from "effect"
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
+import { HttpClientRequest, HttpClientResponse } from "effect/http"
 import { IssueTrackerError } from "../src/domain/Api.ts"
 import { makeCheckout } from "./Checkout.ts"
+import { gitHubLogin, gitNetwork, makeHttpClient } from "./CliLogin.ts"
 import { type IssueRef, IssueTracker, LabelsConfig } from "./IssueTracker.ts"
 
 const REPOSITORY = /^[\w.-]+\/[\w.-]+$/
@@ -154,34 +155,40 @@ const labelNames = (issue: typeof GitHubIssue.Type) =>
 export const layer = Layer.effect(
   IssueTracker,
   Effect.gen(function*() {
+    const login = yield* gitHubLogin
     const urls = apiUrls(
-      yield* Config.String("GITHUB_URL").pipe(Config.withDefault("https://github.com")),
+      login.web,
       yield* Config.String("GITHUB_API_URL").pipe(Config.option, Effect.map(Option.filter((url) => url !== "")))
-    )
-    const token = yield* Config.Redacted("GITHUB_TOKEN").pipe(
-      Config.option,
-      Effect.map(Option.filter((t) => Redacted.value(t) !== ""))
     )
     const labels = yield* LabelsConfig
     const checkout = yield* makeCheckout
-    const client = yield* HttpClient.HttpClient
+    const git = yield* gitNetwork(login.network)
+    const client = yield* makeHttpClient(login.network).pipe(
+      Effect.mapError((error) => new IssueTrackerError({ message: `Can't read the CA certificate: ${error.message}` }))
+    )
 
-    const notConfigured = new IssueTrackerError({ message: "GITHUB_TOKEN is not set. Add it to .env and restart." })
+    const missingToken = "No GitHub token: run gh auth login, or set GITHUB_TOKEN in .env, and restart."
+    const notConfigured = new IssueTrackerError({ message: missingToken })
 
-    const execute = (
+    const call = (request: HttpClientRequest.HttpClientRequest, token: Redacted.Redacted) =>
+      client.execute(request.pipe(
+        HttpClientRequest.bearerToken(Redacted.value(token)),
+        HttpClientRequest.setHeader("Accept", "application/vnd.github+json"),
+        HttpClientRequest.setHeader("X-GitHub-Api-Version", "2022-11-28")
+      )).pipe(
+        Effect.mapError((error) => new IssueTrackerError({ message: `Can't reach GitHub: ${error.message}` }))
+      )
+
+    const execute = Effect.fnUntraced(function*(
       request: HttpClientRequest.HttpClientRequest
-    ): Effect.Effect<HttpClientResponse.HttpClientResponse, IssueTrackerError> =>
-      Option.match(token, {
-        onNone: () => Effect.fail(notConfigured),
-        onSome: (t) =>
-          client.execute(request.pipe(
-            HttpClientRequest.bearerToken(Redacted.value(t)),
-            HttpClientRequest.setHeader("Accept", "application/vnd.github+json"),
-            HttpClientRequest.setHeader("X-GitHub-Api-Version", "2022-11-28")
-          )).pipe(
-            Effect.mapError((error) => new IssueTrackerError({ message: `Can't reach GitHub: ${error.message}` }))
-          )
-      })
+    ): Effect.fn.Return<HttpClientResponse.HttpClientResponse, IssueTrackerError> {
+      const token = yield* login.token
+      if (Option.isNone(token)) return yield* notConfigured
+      const response = yield* call(request, token.value)
+      if (response.status !== 401 || !(yield* login.renewToken(token.value))) return response
+      const renewed = yield* login.token
+      return Option.isSome(renewed) ? yield* call(request, renewed.value) : response
+    })
 
     const refused = (response: HttpClientResponse.HttpClientResponse) =>
       response.text.pipe(
@@ -294,7 +301,7 @@ export const layer = Layer.effect(
 
     return IssueTracker.of({
       provider: "github",
-      configured: Option.isSome(token),
+      configured: login.configured,
       labels,
       fetchIssue: Effect.fn("GitHub.fetchIssue")(function*(reference) {
         const asked = yield* parseIssueRef(reference)
@@ -365,14 +372,15 @@ export const layer = Layer.effect(
         )
       }),
       checkoutProject: (projectPath) =>
-        Effect.flatMap(repository(projectPath), (path) =>
+        Effect.flatMap(Effect.all([repository(projectPath), login.token]), ([path, token]) =>
           checkout({
             projectPath: path,
             directory: `${urls.host}/${path}`,
             remote: `${urls.web}/${path}.git`,
             username: "x-access-token",
             token,
-            tokenSetting: "GITHUB_TOKEN"
+            missingToken,
+            git
           }))
     })
   })
