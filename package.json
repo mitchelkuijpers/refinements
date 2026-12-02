@@ -26,6 +26,7 @@
     "verify:transcription": "node scripts/verify-transcription.ts",
     "verify:github": "node scripts/verify-github.ts",
     "verify:decisions": "node scripts/verify-decisions.ts",
+    "verify:setup": "node scripts/verify-setup.ts",
     "lint": "effect-tsgo oxlint --type-aware --deny-warnings",
     "format": "dprint fmt",
     "format:check": "dprint check"

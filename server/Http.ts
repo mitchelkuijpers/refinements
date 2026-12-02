@@ -18,30 +18,10 @@ const SystemLive = HttpApiBuilder.group(RefinementsApi, "system", (handlers) =>
 const SetupLive = HttpApiBuilder.group(RefinementsApi, "setup", (handlers) =>
   Effect.gen(function*() {
     const refinements = yield* Refinements
-    const placeholder = Effect.map(refinements.config, (config) => ({
-      demo: false,
-      settingsFile: ".env",
-      tracker: {
-        provider: config.provider,
-        host: "",
-        signedIn: config.trackerConfigured,
-        chosenBy: "nothing" as const,
-        chosenDetail: "",
-        ignoredCheckout: null,
-        logins: []
-      },
-      claude: { ready: config.claudeReady, detail: "" },
-      transcriber: {
-        engine: config.transcriber.engine,
-        state: config.transcriber.available ? "ready" as const : "not-answering" as const,
-        detail: config.transcriber.detail
-      },
-      language: config.language
-    }))
     return handlers
-      .handle("check", () => placeholder)
-      .handle("language", () => placeholder)
-      .handle("microphone", () => Effect.succeed({ text: "" }))
+      .handle("check", () => refinements.setup)
+      .handle("language", ({ payload }) => refinements.chooseLanguage(payload.language))
+      .handle("microphone", ({ payload, query }) => refinements.testMicrophone({ audio: payload, mime: query.mime }))
   }))
 
 const SessionsLive = HttpApiBuilder.group(RefinementsApi, "sessions", (handlers) =>

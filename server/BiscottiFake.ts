@@ -20,7 +20,7 @@ const ANSWER: ReadonlyArray<Turn> = [
 export const layer = Layer.succeed(
   Biscotti,
   Biscotti.of({
-    status: Effect.succeed({ available: true, detail: "Demo mode: a scripted Biscotti" }),
+    status: Effect.succeed({ available: true, state: "ready", detail: "Demo mode: a scripted Biscotti" }),
     start: () => Effect.void,
     check: Effect.fnUntraced(function*(capture) {
       const meetingId = capture.meetingId ?? "demo-meeting"

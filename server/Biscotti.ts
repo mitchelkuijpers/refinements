@@ -3,10 +3,12 @@ import { HttpClient } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { TranscriberError } from "../src/domain/Api.ts"
 import type { CaptureStage, Turn } from "../src/domain/Capture.ts"
+import type { TranscriberState } from "../src/domain/Setup.ts"
 import * as Mcp from "./Mcp.ts"
 
 export interface BiscottiStatus {
   readonly available: boolean
+  readonly state: TranscriberState
   readonly detail: string
 }
 
@@ -100,9 +102,12 @@ export class Biscotti extends Context.Service<Biscotti, {
         status: connect.pipe(
           Effect.map((mcp): BiscottiStatus => ({
             available: true,
+            state: "ready",
             detail: `${mcp.serverName || "MCP server"} ${mcp.serverVersion}`.trim()
           })),
-          Effect.catch((error) => Effect.succeed<BiscottiStatus>({ available: false, detail: unavailable(error) }))
+          Effect.catch((error) =>
+            Effect.succeed<BiscottiStatus>({ available: false, state: "not-answering", detail: unavailable(error) })
+          )
         ),
 
         start: Effect.fn("Biscotti.start")(function*(title) {
