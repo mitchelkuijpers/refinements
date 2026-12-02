@@ -1,7 +1,7 @@
 import { Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api"
 import { Backlog, Project, Triage } from "./Project.ts"
-import { Config, DecisionStatus, Draft, Language, Session, SessionSummary } from "./Session.ts"
+import { Config, DecisionStatus, Draft, GrillAsk, Language, Session, SessionSummary } from "./Session.ts"
 import { MicrophoneTest, Setup } from "./Setup.ts"
 
 export class BadRequest extends Schema.TaggedError<BadRequest, { readonly brand: unique symbol }>()("BadRequest", {
@@ -135,6 +135,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
   }))
   .add(HttpApiEndpoint.post("grill", "/sessions/:id/grill", {
     params: sessionId,
+    query: { ask: Schema.optionalKey(GrillAsk) },
     success: Session,
     error: SessionNotFound
   }))

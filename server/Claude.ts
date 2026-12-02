@@ -10,11 +10,14 @@ import { ClaudeError } from "../src/domain/Api.ts"
 import { Triage } from "../src/domain/Project.ts"
 import { type Provider, providerName } from "../src/domain/Provider.ts"
 import {
+  checklistOf,
   CodeRef,
   commentNumber,
   type Decision,
   decisionsOf,
   Draft,
+  type GrillAsk,
+  hasChecklist,
   isEarlierRefinement,
   type Issue,
   type Language,
@@ -24,6 +27,8 @@ import {
 } from "../src/domain/Session.ts"
 import { DemoMode } from "./Demo.ts"
 import type { StoredSession } from "./SessionStore.ts"
+
+const GrillCheck = Schema.Struct({ clear: Schema.Boolean, note: Schema.String })
 
 export const GrillOutput = Schema.Struct({
   questions: Schema.Array(Schema.Struct({
@@ -40,8 +45,13 @@ export const GrillOutput = Schema.Struct({
     differsNote: Schema.NullOr(Schema.String),
     replaces: Schema.NullOr(Schema.String)
   })),
-  readiness: Schema.Finite,
-  readinessNote: Schema.String
+  checklist: Schema.Struct({
+    goal: GrillCheck,
+    scope: GrillCheck,
+    outOfScope: GrillCheck,
+    acceptance: GrillCheck,
+    technical: GrillCheck
+  })
 })
 export type GrillOutput = typeof GrillOutput.Type
 
@@ -65,7 +75,11 @@ export interface ClaudeStatus {
 export class Claude extends Context.Service<Claude, {
   readonly status: Effect.Effect<ClaudeStatus>
   readonly lastKnownReady: Effect.Effect<boolean>
-  readonly grill: (session: StoredSession, onActivity: OnActivity) => Effect.Effect<AgentRun<GrillOutput>, ClaudeError>
+  readonly grill: (
+    session: StoredSession,
+    ask: GrillAsk,
+    onActivity: OnActivity
+  ) => Effect.Effect<AgentRun<GrillOutput>, ClaudeError>
   readonly draft: (session: StoredSession, onActivity: OnActivity) => Effect.Effect<AgentRun<Draft>, ClaudeError>
   readonly triage: (inputs: ReadonlyArray<TriageInput>, language: Language) => Effect.Effect<Triage, ClaudeError>
 }>()("refinements/Claude") {
@@ -77,10 +91,24 @@ export class Claude extends Context.Service<Claude, {
 
 const languageName = (language: Language) => (language === "nl" ? "Dutch" : "English")
 
+const CHECK_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["clear", "note"],
+  properties: {
+    clear: { type: "boolean", description: "True when the team settled enough to write this section." },
+    note: {
+      type: "string",
+      description:
+        "One short sentence. When clear: what was settled. When open: exactly what is still open, so it can go under open questions."
+    }
+  }
+} as const
+
 const GRILL_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["questions", "decisions", "readiness", "readinessNote"],
+  required: ["questions", "decisions", "checklist"],
   properties: {
     questions: {
       type: "array",
@@ -149,13 +177,20 @@ const GRILL_SCHEMA = {
         }
       }
     },
-    readiness: {
-      type: "integer",
-      minimum: 0,
-      maximum: 100,
-      description: "How ready the ticket is to be picked up, 0-100."
-    },
-    readinessNote: { type: "string", description: "One short sentence on what is still missing, or why it is ready." }
+    checklist: {
+      type: "object",
+      additionalProperties: false,
+      description:
+        "Where the ticket stands, one entry per section of the ticket you will write. See the system prompt for what each needs.",
+      required: ["goal", "scope", "outOfScope", "acceptance", "technical"],
+      properties: {
+        goal: CHECK_SCHEMA,
+        scope: CHECK_SCHEMA,
+        outOfScope: CHECK_SCHEMA,
+        acceptance: CHECK_SCHEMA,
+        technical: CHECK_SCHEMA
+      }
+    }
   }
 } as const
 
@@ -196,8 +231,22 @@ question is shown alone, in large type, so keep it to one sentence of at most
 question inside it; the reason goes in "why" and the evidence in the code
 references. Never ask
 again about something the team already answered or skipped. Ask the most
-important question first. When nothing important is open, return no
-questions and a high readiness.
+important question first.
+
+Every round, also return the checklist: where the ticket stands, one entry
+for each section of the ticket you will write. Each is clear or open, with
+one short sentence: what was settled, or exactly what is still open.
+- goal: Goal and context. Why this ticket exists and for whom.
+- scope: Scope. What gets built.
+- outOfScope: Out of scope. What is deliberately left out. Clear once the
+  team said what it won't do, or that nothing is left out on purpose.
+- acceptance: Acceptance criteria. How the team knows it works, including
+  the edge cases that matter. Edge cases belong here, not in a separate item.
+- technical: Technical notes. Where in the code it goes and the approach,
+  as far as the developer needs it.
+Only mark an item clear when the team actually settled it, or the issue and
+its comments already do. Your questions are about the open items. When every
+item is clear, nothing important is open: return no questions.
 
 Each question can come with an explanation: a small HTML fragment shown
 next to the question, on a laptop screen. Add one only when a visual
@@ -314,19 +363,45 @@ export const decisionLog = (session: Session) => {
   return `\n\n## Decision log\n${log}${rejectedLog}`
 }
 
-const firstPrompt = (session: Session) =>
+const lastChecklist = (session: Session) =>
+  hasChecklist(session)
+    ? `\n\n## Your checklist from last round\n${
+      checklistOf(session).map((i) => `- ${i.label}: ${i.clear ? "clear" : "open"}. ${i.note}`).join("\n")
+    }`
+    : ""
+
+const askHint = (session: Session, ask: GrillAsk) => {
+  switch (ask) {
+    case "next":
+      return "Check the code again where the answers raise something new, then give your next round of questions."
+    case "open": {
+      const open = checklistOf(session).filter((i) => !i.clear).map((i) => i.label)
+      return `The team wants to wrap up. Ask only about the checklist items that are still open (${
+        open.join(", ") || "none"
+      }): at most one short question each, the most important first. Questions the team didn't get to are listed as skipped; you may still ask about their subject when an open item needs it. Ask nothing about items that are clear.`
+    }
+    case "more":
+      return "The team asked for one more round. Ask what is still worth settling before someone builds this, if anything; return no questions when nothing is."
+  }
+}
+
+const firstPrompt = (session: Session, ask: GrillAsk) =>
   `${issueContext(session)}
 
 ## What the team said so far
-${segmentText(session, 0)}${skipped(session)}${decisionLog(session)}
+${segmentText(session, 0)}${skipped(session)}${decisionLog(session)}${lastChecklist(session)}
 
-Explore the code base as far as you need, then give your first round of questions.`
+${
+    ask === "next"
+      ? "Explore the code base as far as you need, then give your first round of questions."
+      : `Explore the code base as far as you need. ${askHint(session, ask)}`
+  }`
 
-const nextPrompt = (session: StoredSession) =>
+const nextPrompt = (session: StoredSession, ask: GrillAsk) =>
   `## New since your last questions
-${segmentText(session, session.agentCursor ?? 0)}${skipped(session)}${decisionLog(session)}
+${segmentText(session, session.agentCursor ?? 0)}${skipped(session)}${decisionLog(session)}${lastChecklist(session)}
 
-Check the code again where the answers raise something new, then give your next round of questions.`
+${askHint(session, ask)}`
 
 const confirmedDecisions = (session: Session) => {
   const live = liveDecisions(session)
@@ -337,11 +412,18 @@ const confirmedDecisions = (session: Session) => {
     }`
 }
 
+const draftChecklist = (session: Session) =>
+  hasChecklist(session)
+    ? `\n\n## Where the grill left the ticket\nOpen items go under open questions, with what is still open.\n${
+      checklistOf(session).map((i) => `- ${i.label}: ${i.clear ? "clear" : "OPEN"}. ${i.note}`).join("\n")
+    }`
+    : ""
+
 const draftPrompt = (session: Session) =>
   `${issueContext(session)}
 
 ## Full refinement transcript
-${segmentText(session, 0)}${confirmedDecisions(session)}
+${segmentText(session, 0)}${confirmedDecisions(session)}${draftChecklist(session)}
 
 Now write the refined issue in ${languageName(session.language)}, in ${providerName(session.issue.provider)}
 Flavored Markdown, for the developer who will build it. Keep the original
@@ -642,8 +724,15 @@ const layerLive = Layer.effect(
     return Claude.of({
       status,
       lastKnownReady: Effect.map(Ref.get(known), (last) => Option.isNone(last) || last.value.status.ready),
-      grill: (session, onActivity) =>
-        resumeOrStartFresh(session, firstPrompt(session), nextPrompt(session), GRILL_SCHEMA, GrillOutput, onActivity)
+      grill: (session, ask, onActivity) =>
+        resumeOrStartFresh(
+          session,
+          firstPrompt(session, ask),
+          nextPrompt(session, ask),
+          GRILL_SCHEMA,
+          GrillOutput,
+          onActivity
+        )
           .pipe(
             Effect.withSpan("Claude.grill")
           ),
