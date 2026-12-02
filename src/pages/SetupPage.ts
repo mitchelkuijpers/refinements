@@ -1,13 +1,13 @@
 import { type Provider, providerName } from "#domain/Provider"
 import { ApiError, Language } from "#domain/Session"
-import type { Setup, TrackerLogin, TrackerSetup, TranscriberSetup } from "#domain/Setup"
+import { SCRIPTED_BISCOTTI, Setup, type TrackerLogin, type TrackerSetup, type TranscriberSetup } from "#domain/Setup"
 import { GetConfig } from "#queries/GetConfig"
 import { GetSetup } from "#queries/GetSetup"
 import { Api } from "#services/Api"
 import { MICROPHONE_NOT_ALLOWED, Recorder, RecorderError } from "#services/Recorder"
 import { Command, Component, Head, Router, Subscription, UiSchema, type View } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import { Effect, Layer, Schema, Stream } from "effect"
+import { Effect, Fiber, Layer, Queue, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { failureMessage, LanguageToggle, MicIcon } from "../components/Bits.ts"
 import { AppRoute } from "../routes.ts"
@@ -18,6 +18,8 @@ const LISTEN_MS = 3000
 
 export const SetupPageMessage = UiSchema.TaggedEnum({
   ClickedCheckAgain: {},
+  SucceededCheckSetup: {},
+  FailedCheckSetup: { message: Schema.String },
   PickedLanguage: { language: Language },
   ClickedStart: {},
   SucceededSaveLanguage: {},
@@ -31,74 +33,77 @@ export const SetupPageMessage = UiSchema.TaggedEnum({
   FailedTestMicrophone: { message: Schema.String },
   ClickedCopy: { text: Schema.String },
   SucceededCopy: { text: Schema.String },
-  FailedCopy: {},
+  FailedCopy: { text: Schema.String },
   CompletedCopiedPause: { text: Schema.String }
 })
 export type SetupPageMessage = typeof SetupPageMessage.Type
 
 export class CheckSetup extends Command.Service<CheckSetup>()("setup/CheckSetup", {
-  invalidates: () => [GetSetup, GetConfig]
+  success: Setup,
+  error: ApiError,
+  invalidates: () => [GetConfig],
+  writes: (setup) => [GetSetup.set({}, setup)]
 }) {
-  static readonly layer = this.toLayer(Effect.succeed(() => Effect.void))
+  static readonly layer = this.toLayer(Effect.gen(function*() {
+    const api = yield* Api
+    return () => api.setup
+  }))
 }
 
 export class SaveLanguage extends Command.Service<SaveLanguage>()("setup/SaveLanguage", {
   args: { language: Language },
-  success: SetupPageMessage,
-  invalidates: () => [GetSetup, GetConfig]
+  success: Setup,
+  error: ApiError,
+  invalidates: () => [GetConfig],
+  writes: (setup) => [GetSetup.set({}, setup)]
 }) {
   static readonly layer = this.toLayer(Effect.gen(function*() {
     const api = yield* Api
-    return ({ language }) =>
-      api.chooseLanguage(language).pipe(
-        Effect.match({
-          onSuccess: () => SetupPageMessage.SucceededSaveLanguage(),
-          onFailure: (error: ApiError) => SetupPageMessage.FailedSaveLanguage({ message: error.message })
-        })
-      )
+    return ({ language }) => api.chooseLanguage(language)
   }))
 }
 
-export class StartMicrophone extends Command.Service<StartMicrophone>()("setup/StartMicrophone", {
-  success: SetupPageMessage
-}) {
-  static readonly layer = this.toLayer(Effect.gen(function*() {
+const checkSetup = () =>
+  CheckSetup.make().pipe(Command.match({
+    onSuccess: () => SetupPageMessage.SucceededCheckSetup(),
+    onFailure: (error) => SetupPageMessage.FailedCheckSetup({ message: error.message })
+  }))
+
+const saveLanguage = (language: Language) =>
+  SaveLanguage.make({ language }).pipe(Command.match({
+    onSuccess: () => SetupPageMessage.SucceededSaveLanguage(),
+    onFailure: (error) => SetupPageMessage.FailedSaveLanguage({ message: error.message })
+  }))
+
+const testMicrophone = Stream.callback<SetupPageMessage, never, Api | Recorder>((queue) =>
+  Effect.gen(function*() {
     const recorder = yield* Recorder
-    return () =>
-      recorder.start.pipe(
-        Effect.match({
-          onSuccess: () => SetupPageMessage.SucceededStartMicrophone(),
-          onFailure: (error: RecorderError) => SetupPageMessage.FailedStartMicrophone({ message: error.message })
-        })
-      )
-  }))
-}
-
-export class WaitWhileListening extends Command.Service<WaitWhileListening>()("setup/WaitWhileListening", {
-  success: SetupPageMessage
-}) {
-  static readonly layer = this.toLayer(
-    Effect.succeed(() => Effect.sleep(LISTEN_MS).pipe(Effect.as(SetupPageMessage.CompletedListening())))
+    const api = yield* Api
+    const capture = yield* recorder.capture.pipe(
+      Effect.tapError((error) => Queue.offer(queue, SetupPageMessage.FailedStartMicrophone({ message: error.message })))
+    )
+    yield* Queue.offer(queue, SetupPageMessage.SucceededStartMicrophone())
+    const levels = yield* capture.levels.pipe(
+      Stream.runForEach(({ level }) => Queue.offer(queue, SetupPageMessage.MeasuredLevel({ level }))),
+      Effect.forkScoped
+    )
+    yield* Effect.sleep(LISTEN_MS)
+    yield* Fiber.interrupt(levels)
+    yield* Queue.offer(queue, SetupPageMessage.CompletedListening())
+    const result = yield* capture.stop.pipe(
+      Effect.flatMap(({ audio }) => api.testMicrophone(audio)),
+      Effect.match({
+        onSuccess: ({ text }) => SetupPageMessage.SucceededTestMicrophone({ text }),
+        onFailure: (error: ApiError | RecorderError) =>
+          SetupPageMessage.FailedTestMicrophone({ message: error.message })
+      })
+    )
+    yield* Queue.offer(queue, result)
+  }).pipe(
+    Effect.ignore,
+    Effect.andThen(Queue.end(queue))
   )
-}
-
-export class TestMicrophone extends Command.Service<TestMicrophone>()("setup/TestMicrophone", {
-  success: SetupPageMessage
-}) {
-  static readonly layer = this.toLayer(Effect.gen(function*() {
-    const recorder = yield* Recorder
-    const api = yield* Api
-    return () =>
-      recorder.stop.pipe(
-        Effect.flatMap(({ audio }) => api.testMicrophone(audio)),
-        Effect.match({
-          onSuccess: ({ text }) => SetupPageMessage.SucceededTestMicrophone({ text }),
-          onFailure: (error: ApiError | RecorderError) =>
-            SetupPageMessage.FailedTestMicrophone({ message: error.message })
-        })
-      )
-  }))
-}
+)
 
 export class CopyCommand extends Command.Service<CopyCommand>()("setup/CopyCommand", {
   args: { text: Schema.String },
@@ -109,7 +114,7 @@ export class CopyCommand extends Command.Service<CopyCommand>()("setup/CopyComma
       Effect.tryPromise(() => navigator.clipboard.writeText(text)).pipe(
         Effect.match({
           onSuccess: () => SetupPageMessage.SucceededCopy({ text }),
-          onFailure: () => SetupPageMessage.FailedCopy()
+          onFailure: () => SetupPageMessage.FailedCopy({ text })
         })
       )
     )
@@ -135,7 +140,9 @@ const SetupPageModel = Schema.Struct({
   micText: Schema.String,
   micLevel: Schema.Finite,
   copied: Schema.NullOr(Schema.String),
+  copyFailed: Schema.NullOr(Schema.String),
   starting: Schema.Boolean,
+  saving: Schema.Boolean,
   error: Schema.NullOr(Schema.String)
 })
 type Model = typeof SetupPageModel.Type
@@ -234,24 +241,49 @@ const Row = <M, C extends View.Children<M>>(
     )
   )
 
-const CommandLine = <M>(h: Html.H<M>, text: string, copied: string | null, onCopy: M) =>
-  h.div.class("setup-command").children(
-    h.code.children(h.span.class("setup-prompt").attr("aria-hidden", "true").children("$ "), text),
-    h.button.class("setup-copy").attrs({ type: "button", "aria-label": `Copy ${text}` }).on("click", onCopy)
-      .children(copied === text ? "Copied" : "Copy")
+interface CopyState {
+  readonly copied: string | null
+  readonly copyFailed: string | null
+}
+
+const CommandLine = <M>(h: Html.H<M>, text: string, state: CopyState, onCopy: M) =>
+  h.div.class("setup-command-block").children(
+    h.div.class("setup-command").children(
+      h.code.children(h.span.class("setup-prompt").attr("aria-hidden", "true").children("$ "), text),
+      h.button.class("setup-copy").attrs({ type: "button", "aria-label": `Copy ${text}` }).on("click", onCopy)
+        .children(state.copied === text ? "Copied" : "Copy")
+    ),
+    state.copyFailed === text &&
+      h.p.class("setup-copy-failed").attr("role", "alert").children(
+        "The browser didn't allow copying. Select the command and copy it yourself."
+      )
   )
+
+const RESTART = "restart Refinements"
 
 const Path = <M>(h: Html.H<M>, path: string) => h.code.class("setup-path").children(path)
 
+const SetupPageProps = Schema.Struct({ gated: Schema.Boolean, returnTo: Schema.NullOr(AppRoute) })
+
+const busyMic = (mic: Model["mic"]) => mic === "starting" || mic === "listening" || mic === "transcribing"
+
 export const SetupPageNoDeps = Html.component({
   name: "SetupPage",
-  props: Schema.Struct({ gated: Schema.Boolean }),
+  props: SetupPageProps,
   model: SetupPageModel,
   message: SetupPageMessage,
   queries: {
     setup: { query: GetSetup, args: () => ({}) }
   },
-  restore: (model) => ({ ...model, mic: "idle" as const, micLevel: 0, starting: false, copied: null })
+  restore: (model) => ({
+    ...model,
+    mic: "idle" as const,
+    micLevel: 0,
+    starting: false,
+    saving: false,
+    copied: null,
+    copyFailed: null
+  })
 }).make({
   init: () => ({
     language: null,
@@ -259,57 +291,66 @@ export const SetupPageNoDeps = Html.component({
     micText: "",
     micLevel: 0,
     copied: null,
+    copyFailed: null,
     starting: false,
+    saving: false,
     error: null
   }),
   update: ($, message) => {
     const setup = AsyncResult.isSuccess($.queries.setup) ? $.queries.setup.value : null
     const chosen = $.model.language ?? setup?.language ?? "nl"
+    const goBack = () =>
+      $.props.returnTo === null
+        ? AppNavigation.Home.push().pipe(Command.asNoop)
+        : Router.push(AppRoute, $.props.returnTo).pipe(Command.asNoop)
     return SetupPageMessage.match(message, {
-      ClickedCheckAgain: () => $.evolve({ error: null }).run(CheckSetup.make()),
-      PickedLanguage: ({ language }) =>
-        setup !== null && setup.language !== null
-          ? $.evolve({ language, error: null }).run(SaveLanguage.make({ language }))
-          : $.evolve({ language }),
+      ClickedCheckAgain: () => $.evolve({ error: null }).run(checkSetup()),
+      SucceededCheckSetup: () => $.evolve({ starting: false }),
+      FailedCheckSetup: ({ message }) => $.evolve({ starting: false, error: message }),
+      PickedLanguage: ({ language }) => {
+        if ($.model.saving || $.model.starting) return $.model
+        return setup !== null && setup.language !== null
+          ? language === setup.language
+            ? $.evolve({ language: null, error: null })
+            : $.evolve({ language, saving: true, error: null }).run(saveLanguage(language))
+          : $.evolve({ language })
+      },
       ClickedStart: () => {
+        if ($.model.saving || $.model.starting) return $.model
         if (setup === null || !(setup.demo || setup.tracker.signedIn)) return $.model
         if (setup.language === null || setup.language !== chosen) {
-          return $.evolve({ starting: true, error: null }).run(SaveLanguage.make({ language: chosen }))
+          return $.evolve({ starting: true, saving: true, error: null }).run(saveLanguage(chosen))
         }
-        if ($.props.gated) return $.run(CheckSetup.make())
-        return $.run(AppNavigation.Home.push().pipe(Command.asNoop))
+        if ($.props.gated) return $.evolve({ starting: true, error: null }).run(checkSetup())
+        return $.run(goBack())
       },
       SucceededSaveLanguage: () =>
         $.model.starting && !$.props.gated
-          ? $.evolve({ starting: false }).run(AppNavigation.Home.push().pipe(Command.asNoop))
-          : $.evolve({ starting: false }),
-      FailedSaveLanguage: ({ message }) => $.evolve({ starting: false, error: message }),
+          ? $.evolve({ starting: false, saving: false, language: null }).run(goBack())
+          : $.evolve({ starting: false, saving: false, language: null }),
+      FailedSaveLanguage: ({ message }) =>
+        $.evolve({
+          starting: false,
+          saving: false,
+          error: message,
+          language: setup !== null && setup.language !== null ? null : $.model.language
+        }),
       ClickedTestMicrophone: () =>
-        $.model.mic === "starting" || $.model.mic === "listening" || $.model.mic === "transcribing"
-          ? $.model
-          : $.evolve({ mic: "starting", micText: "", micLevel: 0 }).run(StartMicrophone.make()),
-      SucceededStartMicrophone: () => $.evolve({ mic: "listening" }).run(WaitWhileListening.make()),
+        busyMic($.model.mic) ? $.model : $.evolve({ mic: "starting", micText: "", micLevel: 0 }),
+      SucceededStartMicrophone: () => $.model.mic === "starting" ? $.evolve({ mic: "listening" }) : $.model,
       FailedStartMicrophone: ({ message }) => $.evolve({ mic: "failed", micText: message }),
-      MeasuredLevel: ({ level }) => $.evolve({ micLevel: level }),
-      CompletedListening: () =>
-        $.model.mic === "listening"
-          ? $.evolve({ mic: "transcribing", micLevel: 0 }).run(TestMicrophone.make())
-          : $.model,
+      MeasuredLevel: ({ level }) => $.model.mic === "listening" ? $.evolve({ micLevel: level }) : $.model,
+      CompletedListening: () => $.model.mic === "listening" ? $.evolve({ mic: "transcribing", micLevel: 0 }) : $.model,
       SucceededTestMicrophone: ({ text }) => $.evolve({ mic: "heard", micText: text }),
       FailedTestMicrophone: ({ message }) => $.evolve({ mic: "failed", micText: message }),
-      ClickedCopy: ({ text }) => $.run(CopyCommand.make({ text })),
+      ClickedCopy: ({ text }) => $.evolve({ copyFailed: null }).run(CopyCommand.make({ text })),
       SucceededCopy: ({ text }) => $.evolve({ copied: text }).run(WaitAfterCopy.make({ text })),
-      FailedCopy: () => $.model,
+      FailedCopy: ({ text }) => $.evolve({ copied: null, copyFailed: text }),
       CompletedCopiedPause: ({ text }) => $.model.copied === text ? $.evolve({ copied: null }) : $.model
     })
   },
   subscriptions: ({ model }) => [
-    model.mic === "listening" &&
-    Subscription.make("levels", "microphone", () =>
-      Stream.unwrap(Effect.gen(function*() {
-        const recorder = yield* Recorder
-        return recorder.levels
-      })).pipe(Stream.map(({ level }) => SetupPageMessage.MeasuredLevel({ level }))))
+    busyMic(model.mic) && Subscription.make("microphone-test", testMicrophone)
   ],
   head: () => [Head.title("Getting ready")],
   view: (h, model) =>
@@ -320,11 +361,15 @@ export const SetupPageNoDeps = Html.component({
         onInitial: () => h.p.class("pick-empty").children(h.span.class("spinner"), "Checking your setup…"),
         onFailure: ({ cause }) =>
           h.div.class("setup-failed").children(
-            h.p.class("pick-empty").attr("role", "alert").children(failureMessage(cause)),
-            h.button.class("button").attr("type", "button").on("click", SetupPageMessage.ClickedCheckAgain())
-              .children("Check again")
+            h.p.class("pick-empty").attr("role", "alert").children(model.error ?? failureMessage(cause)),
+            h.button.class("button").attr("type", "button").disabled(h.isRunning(CheckSetup))
+              .on("click", SetupPageMessage.ClickedCheckAgain()).children(
+                h.isRunning(CheckSetup) ? h.span.class("spinner") : null,
+                "Check again"
+              )
           ),
-        onSuccess: ({ value: setup, waiting }) => Checklist(h, setup, model, waiting, h.props.gated)
+        onSuccess: ({ value: setup, waiting }) =>
+          Checklist(h, setup, model, waiting || h.isRunning(CheckSetup), h.props.gated)
       })
     )
 })
@@ -341,10 +386,13 @@ const Checklist = (
   const language = model.language ?? setup.language ?? "nl"
   const firstVisit = setup.language === null
   const copy = (text: string) => SetupPageMessage.ClickedCopy({ text })
-  const status = remaining === 0
-    ? "Everything is ready."
-    : !signedIn
+  const saving = model.saving || model.starting
+  const status = !signedIn
     ? "Sign in to your issue tracker to start."
+    : remaining === 0 && firstVisit
+    ? "Choose a ticket language to start."
+    : remaining === 0
+    ? "Everything is ready."
     : remaining === 1
     ? "One thing still needs you, but you can start."
     : `${remaining} things still need you, but you can start.`
@@ -354,7 +402,7 @@ const Checklist = (
       checking ? [h.span.class("spinner"), "Checking…"] : summary
     ),
     h.ol.class("setup-list").children(
-      TrackerRow(h, setup, model.copied, copy),
+      TrackerRow(h, setup, model, copy),
       Row(h, {
         key: "claude",
         label: "Claude",
@@ -363,17 +411,17 @@ const Checklist = (
         children: setup.demo
           ? [h.p.class("setup-line").children("Scripted in demo mode.")]
           : setup.claude.ready
-          ? [h.p.class("setup-line").children("Uses ", h.strong(setup.claude.detail), ".")]
+          ? [h.p.class("setup-line").children(setup.claude.detail)]
           : [
             setup.claude.detail !== "" && h.p.class("setup-line").children(setup.claude.detail),
             h.p.class("setup-line").children("Run Claude Code once and log in:"),
-            CommandLine(h, "claude", model.copied, copy("claude")),
+            CommandLine(h, "claude", model, copy("claude")),
             h.p.class("setup-line quiet").children(
               "Or set ",
               h.code("ANTHROPIC_API_KEY"),
               " in ",
               Path(h, setup.settingsFile),
-              "."
+              `, then ${RESTART}.`
             )
           ]
       }),
@@ -383,7 +431,7 @@ const Checklist = (
         key: "language",
         label: "Ticket language",
         tone: firstVisit ? "neutral" : "ok",
-        state: firstVisit ? "Choose one" : "Saved",
+        state: firstVisit ? "Choose one" : model.saving ? "Saving…" : "Saved",
         children: [
           h.div.class("setup-language").children(
             h.p.class("setup-line").children(
@@ -391,14 +439,14 @@ const Checklist = (
                 ? "The language Claude asks its questions and writes the ticket in. You can change it per ticket."
                 : "Changes are saved right away. You can still change it per ticket."
             ),
-            LanguageToggle(h, language, (language) => SetupPageMessage.PickedLanguage({ language }))
+            LanguageToggle(h, language, (language) => SetupPageMessage.PickedLanguage({ language }), saving)
           )
         ]
       })
     ),
     model.error !== null && h.p.class("setup-error").attr("role", "alert").children(model.error),
     h.div.class("setup-actions").children(
-      h.button.class("button primary large").attr("type", "button").disabled(!signedIn || model.starting)
+      h.button.class("button primary large").attr("type", "button").disabled(!signedIn || saving)
         .on("click", SetupPageMessage.ClickedStart()).children(
           model.starting ? h.span.class("spinner") : null,
           firstVisit || gated ? "Start refining" : "Back to refining"
@@ -417,7 +465,7 @@ const Checklist = (
   )
 }
 
-const TrackerRow = (h: H, setup: Setup, copied: string | null, copy: (text: string) => SetupPageMessage) => {
+const TrackerRow = (h: H, setup: Setup, copied: CopyState, copy: (text: string) => SetupPageMessage) => {
   const tracker = setup.tracker
   const tone = trackerTone(setup)
   const ignored = tracker.ignoredCheckout === null ? null : h.p.class("setup-warning").children(
@@ -429,7 +477,7 @@ const TrackerRow = (h: H, setup: Setup, copied: string | null, copy: (text: stri
     tracker.ignoredCheckout.reason,
     ". Change that in ",
     Path(h, setup.settingsFile),
-    " to open that project."
+    ` and ${RESTART} to open that project.`
   )
   const tokenLine = (providers: ReadonlyArray<Provider>, selfHosted: boolean) =>
     h.p.class("setup-line quiet").children(
@@ -438,7 +486,7 @@ const TrackerRow = (h: H, setup: Setup, copied: string | null, copy: (text: stri
       selfHosted && providers.length === 1 ? [" with ", h.code(urlOf(providers[0]!))] : null,
       " in ",
       Path(h, setup.settingsFile),
-      "."
+      `, then ${RESTART}.`
     )
 
   if (setup.demo) {
@@ -487,7 +535,7 @@ const TrackerRow = (h: H, setup: Setup, copied: string | null, copy: (text: stri
   )
 
   if (tracker.signedIn) {
-    const through = tracker.logins.find((login) => login.provider === tracker.provider)?.through ?? "cli"
+    const through = tracker.logins.find((login) => login.provider === tracker.provider)?.through ?? null
     return Row(h, {
       key: "tracker",
       label: "Issue tracker",
@@ -499,9 +547,9 @@ const TrackerRow = (h: H, setup: Setup, copied: string | null, copy: (text: stri
           h.strong(name),
           " on ",
           h.strong(tracker.host),
-          ", signed in ",
-          ...Through(h, { provider: tracker.provider, through }),
-          "."
+          through === null
+            ? ", signed in."
+            : [", signed in ", ...Through(h, { provider: tracker.provider, through }), "."]
         ),
         clause !== null && h.p.class("setup-line quiet").children("Chosen ", ...clause, "."),
         otherLine
@@ -534,6 +582,7 @@ const TrackerRow = (h: H, setup: Setup, copied: string | null, copy: (text: stri
 }
 
 const TranscriberRow = (h: H, transcriber: TranscriberSetup) => {
+  const scripted = transcriber.engine === "biscotti" && transcriber.detail === SCRIPTED_BISCOTTI
   const ready = transcriber.state === "ready"
   const hex = transcriber.engine === "hex"
   const name = hex ? "Hex" : "Biscotti"
@@ -545,6 +594,8 @@ const TranscriberRow = (h: H, transcriber: TranscriberSetup) => {
       h.p.class("setup-line").children(
         hex
           ? "Hex turns each recording into text on this Mac."
+          : scripted
+          ? "Scripted for the demo: nothing is recorded, and an example discussion comes back."
           : "Biscotti records the room and sends the transcript back with speaker names."
       )
     ]
@@ -577,7 +628,11 @@ const TranscriberRow = (h: H, transcriber: TranscriberSetup) => {
     key: "transcriber",
     label: `Transcriber · ${name}`,
     tone: ready ? "ok" : "soft",
-    state: ready ? "Ready" : transcriber.state === "not-installed" ? "Not installed" : "Not answering",
+    state: ready
+      ? (scripted ? "Scripted" : "Ready")
+      : transcriber.state === "not-installed"
+      ? "Not installed"
+      : "Not answering",
     children
   })
 }
@@ -642,12 +697,9 @@ export const SetupPage = SetupPageNoDeps.pipe(
     Layer.mergeAll(
       CheckSetup.layer,
       SaveLanguage.layer,
-      StartMicrophone.layer,
-      WaitWhileListening.layer,
-      TestMicrophone.layer,
       CopyCommand.layer,
       WaitAfterCopy.layer,
       GetSetup.layer
-    ).pipe(Layer.provide(Api.layer))
+    ).pipe(Layer.provideMerge(Api.layer))
   )
 )

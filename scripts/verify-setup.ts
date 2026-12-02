@@ -12,7 +12,7 @@ import { makeNodeHandler } from "../server/Http.ts"
 import { Launch, type LaunchInfo } from "../server/Launch.ts"
 import { type Detected, detectProject } from "../server/ProjectFromCheckout.ts"
 import type { Config, Session } from "../src/domain/Session.ts"
-import type { Setup } from "../src/domain/Setup.ts"
+import { SCRIPTED_BISCOTTI, type Setup } from "../src/domain/Setup.ts"
 
 const OUT = "test-results/setup"
 const only = process.argv[2]
@@ -431,6 +431,23 @@ const verifyTranscriber = async () => {
     setup.transcriber.engine === "hex" && setup.transcriber.state === "ready",
     setup.transcriber
   )
+  const disappearing = await hexStub(
+    "hex-disappearing",
+    `if [ "$1" = "--version" ]; then echo "hex 0.0-stub"; exit 0; fi`
+  )
+  const vanishing = await startApp({ HEX_BIN: disappearing })
+  check("config sees a working hex", (await vanishing.config()).transcriber.available === true)
+  await rm(disappearing)
+  const gone = await vanishing.setup()
+  check("once hex is gone, the next check says not installed", gone.transcriber.state === "not-installed", gone)
+  const goneConfig = await vanishing.config()
+  check(
+    "…and config follows that check instead of the earlier success",
+    goneConfig.transcriber.available === false,
+    goneConfig.transcriber
+  )
+  await vanishing.close()
+
   const audio = new TextEncoder().encode("not really audio")
   const heard = await app.call("POST", "/setup/microphone?mime=audio%2Fwebm", audio)
   check(
@@ -522,7 +539,7 @@ const verifyClaude = async () => {
   const setup = await app.setup()
   check(
     "without a login or API key Claude isn't ready",
-    !setup.claude.ready && /ANTHROPIC_API_KEY/.test(setup.claude.detail),
+    !setup.claude.ready && /No Claude login/.test(setup.claude.detail),
     setup.claude
   )
   check("config reports the last known result", (await app.config()).claudeReady === false)
@@ -565,6 +582,43 @@ const browserSession = async (settings: Record<string, string>) => {
     colorScheme: "dark",
     permissions: ["microphone"]
   })
+  await context.addInitScript(() => {
+    const w = window as unknown as {
+      __tracks: Array<MediaStreamTrack>
+      __holdMic: boolean
+      __releaseMic: () => void
+      __failStart: boolean
+      __denyCopy: boolean
+    }
+    w.__tracks = []
+    w.__holdMic = false
+    w.__releaseMic = () => {}
+    w.__failStart = false
+    w.__denyCopy = false
+    const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
+    navigator.mediaDevices.getUserMedia = async (constraints) => {
+      const held = w.__holdMic
+      w.__holdMic = false
+      const stream = await getUserMedia(constraints)
+      w.__tracks.push(...stream.getTracks())
+      if (held) await new Promise<void>((resolve) => (w.__releaseMic = resolve))
+      return stream
+    }
+    const start = Object.getOwnPropertyDescriptor(MediaRecorder.prototype, "start")!.value as (
+      this: MediaRecorder,
+      timeslice?: number
+    ) => void
+    MediaRecorder.prototype.start = function(this: MediaRecorder, timeslice?: number) {
+      if (w.__failStart) {
+        w.__failStart = false
+        throw new DOMException("The recorder refused to start.", "NotSupportedError")
+      }
+      return start.call(this, timeslice)
+    }
+    const writeText = navigator.clipboard.writeText.bind(navigator.clipboard)
+    navigator.clipboard.writeText = (text) =>
+      w.__denyCopy ? Promise.reject(new DOMException("Denied", "NotAllowedError")) : writeText(text)
+  })
   const page = await context.newPage()
   page.on("pageerror", (error) => failures.push(`page error: ${error.message}`))
   const shot = async (name: string) => {
@@ -584,9 +638,16 @@ const browserSession = async (settings: Record<string, string>) => {
   const status = async () => (await page.locator(".topbar-status").innerText()).trim()
   const start = page.getByRole("button", { name: /Start refining|Back to refining/ })
   const path = () => new URL(page.url()).pathname
+  const tracks = () =>
+    page.evaluate(() =>
+      (window as unknown as { __tracks: Array<MediaStreamTrack> }).__tracks.map((track) => track.readyState)
+    )
+  const settle = (ms = 600) => page.waitForTimeout(ms)
   return {
     base,
     page,
+    tracks,
+    settle,
     stubs,
     shot,
     seen,
@@ -612,6 +673,58 @@ const verifyBrowser = async () => {
   const hexFile = join(work, "hex-installed-later")
   const t = await browserSession({ CLAUDE_CONFIG_DIR: noClaudeLogin, HEX_BIN: hexFile })
   const { page, base } = t
+
+  await page.route("**/api/config", (route) => route.fulfill({ status: 500, body: "{}" }))
+  await page.goto(base, { waitUntil: "networkidle" })
+  check(
+    "config fails: / says the settings didn't load, instead of the project picker",
+    await t.seen("h1", "The settings didn't load.") && (await page.locator(".pick-search").count()) === 0,
+    await page.locator(".app").innerText()
+  )
+  check(
+    "…with a way to try again and a link to setup",
+    (await page.getByRole("button", { name: "Try again" }).count()) === 1 &&
+      (await page.locator(".topbar-status").getAttribute("href")) === "/setup" &&
+      (await page.getByRole("link", { name: "Open setup" }).getAttribute("href")) === "/setup"
+  )
+  await t.shot("0-settings-not-loaded")
+  await page.goto(`${base}/repos/acme/shop`, { waitUntil: "networkidle" })
+  check(
+    "…and a repository URL does the same",
+    await t.seen("h1", "The settings didn't load.") && (await page.locator(".repo-bar").count()) === 0
+  )
+  await page.goto(`${base}/setup`, { waitUntil: "networkidle" })
+  check("…while /setup still opens", await t.seen(".setup .pick-heading", "Before the team sits down"))
+  await page.unroute("**/api/config")
+  await page.goto(base, { waitUntil: "networkidle" })
+  await page.route("**/api/config", (route) => route.fulfill({ status: 500, body: "{}" }))
+  await page.reload({ waitUntil: "networkidle" })
+  await t.seen("h1", "The settings didn't load.")
+  await page.unroute("**/api/config")
+  await page.getByRole("button", { name: "Try again" }).click()
+  check(
+    "Try again loads the settings and shows the setup screen",
+    await t.seen(".setup .pick-heading", "Before the team sits down")
+  )
+
+  let releaseConfig = () => {}
+  await page.route("**/api/config", async (route) => {
+    await new Promise<void>((resolve) => (releaseConfig = resolve))
+    await route.continue().catch(() => {})
+  })
+  await page.goto(base)
+  check(
+    "a slow config: the page says it is loading the settings",
+    await t.seen(".app-loading", "Loading your settings"),
+    await page.locator(".app").innerText()
+  )
+  check(
+    "…and the top bar links to setup meanwhile",
+    (await page.locator(".topbar-status").getAttribute("href")) === "/setup"
+  )
+  releaseConfig()
+  await t.seen(".setup .pick-heading", "Before the team sits down")
+  await page.unroute("**/api/config")
 
   await page.goto(base, { waitUntil: "networkidle" })
   check(
@@ -642,6 +755,17 @@ const verifyBrowser = async () => {
   )
   check("…and keeps the URL", t.path() === "/repos/acme/shop", page.url())
   check("…with Start refining still disabled", await t.start.isDisabled())
+  check(
+    "the token alternative says to restart after editing the settings file",
+    (await t.rowText("Issue tracker")).includes("then restart Refinements."),
+    await t.rowText("Issue tracker")
+  )
+  check(
+    "so does the Claude API key alternative",
+    (await t.rowText("Claude")).includes("ANTHROPIC_API_KEY") &&
+      (await t.rowText("Claude")).includes("then restart Refinements."),
+    await t.rowText("Claude")
+  )
   await t.shot("1-nothing-configured")
 
   await t.stubs.logIn("gh")
@@ -681,6 +805,12 @@ const verifyBrowser = async () => {
       (await page.locator(".setup").count()) === 0,
     page.url()
   )
+  await t.settle()
+  check(
+    "…with focus on the heading of the page that appears",
+    await page.evaluate(() => document.activeElement?.textContent === "All refined."),
+    await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80))
+  )
   await page.reload({ waitUntil: "networkidle" })
   check(
     "a reload stays there",
@@ -697,7 +827,20 @@ const verifyBrowser = async () => {
   )
   check("…and the language row says Saved", (await t.rowText("Ticket language")).includes("Saved"))
   await t.start.click()
-  check("…and Back to refining returns to the home page", await t.seen(".pick-heading", "What are we refining today?"))
+  check(
+    "…and Back to refining on a direct visit returns to the home page",
+    await t.seen(".pick-heading", "What are we refining today?") && t.path() === "/"
+  )
+  await page.goto(`${base}/repos/acme/shop`, { waitUntil: "networkidle" })
+  await t.seen(".repo-bar")
+  await page.locator(".topbar-status").click()
+  await t.seen(".setup-row")
+  await t.start.click()
+  check(
+    "from a repository, the top bar's setup link and Back to refining return to that repository",
+    await t.seen(".repo-bar") && t.path() === "/repos/acme/shop",
+    page.url()
+  )
   await t.close()
 
   const ready = spawnSync(process.execPath, [process.argv[1]!, "browser-ready"], { stdio: "inherit" })
@@ -705,6 +848,12 @@ const verifyBrowser = async () => {
     "the everything-ready scenario passes (it needs a server of its own)",
     ready.status === 0,
     `exit ${ready.status}`
+  )
+  const saved = spawnSync(process.execPath, [process.argv[1]!, "browser-saved"], { stdio: "inherit" })
+  check(
+    "the language-saved scenario passes (it needs a server of its own)",
+    saved.status === 0,
+    `exit ${saved.status}`
   )
 }
 
@@ -747,10 +896,21 @@ const verifyBrowserReady = async () => {
     ),
     await t.row("Claude").first().innerText()
   )
-  check("the top bar status reads Ready", (await t.status()) === "Ready", await t.status())
   check(
-    "the summary says everything is ready",
-    (await page.locator(".setup-summary").innerText()).includes("Everything is ready")
+    "the Claude detail is shown as the server wrote it",
+    claude.includes("Uses the API key from ANTHROPIC_API_KEY.") && !claude.includes("ANTHROPIC_API_KEY.."),
+    claude
+  )
+  check(
+    "with no language chosen yet, the top bar doesn't say Ready",
+    (await t.status()) === "Language not chosen",
+    await t.status()
+  )
+  check(
+    "…and neither does the summary",
+    !(await page.locator(".setup-summary").innerText()).includes("ready") &&
+      (await page.locator(".setup-summary").innerText()).includes("Choose a ticket language"),
+    await page.locator(".setup-summary").innerText()
   )
   await t.shot("5-everything-ready")
 
@@ -758,10 +918,292 @@ const verifyBrowserReady = async () => {
   await t.start.click()
   await t.seen(".pick-heading", "What are we refining today?")
   check("English and Start refining lead to the home page", t.path() === "/")
-  check("the home page keeps the Ready status in the top bar", (await t.status()) === "Ready")
+  await page.locator(".topbar-status", { hasText: "Ready" }).waitFor({ timeout: 5000 }).catch(() => {})
+  check(
+    "the home page shows the Ready status in the top bar once the language is saved",
+    (await t.status()) === "Ready"
+  )
   await t.shot("6-home-with-status")
   await page.locator(".topbar-status").click()
   check("…which links to /setup", await t.seen(".setup .pick-heading") && t.path() === "/setup")
+  check(
+    "once the language is saved, the summary says everything is ready",
+    await t.seen(".setup-summary", "Everything is ready")
+  )
+
+  const testButton = page.getByRole("button", { name: /Test microphone|Test again/ })
+  await testButton.click()
+  await t.seen(".setup-mic button", "Listening…")
+  check("while listening the microphone is live", (await t.tracks()).at(-1) === "live", await t.tracks())
+  await page.locator(".brand").click()
+  await t.seen(".pick-heading", "What are we refining today?")
+  await t.settle()
+  check(
+    "leaving the page while listening releases the microphone",
+    (await t.tracks()).every((state) => state === "ended"),
+    await t.tracks()
+  )
+
+  await page.evaluate(() => {
+    ;(window as unknown as { __failStart: boolean }).__failStart = true
+  })
+  await page.locator(".topbar-status").click()
+  await testButton.click()
+  check(
+    "when the recorder refuses to start, the error shows",
+    await t.seen(".setup-warning", "recorder refused"),
+    await t.rowText("Microphone")
+  )
+  check(
+    "…and the microphone is released",
+    (await t.tracks()).every((state) => state === "ended"),
+    await t.tracks()
+  )
+
+  await page.evaluate(() => {
+    ;(window as unknown as { __holdMic: boolean }).__holdMic = true
+  })
+  await testButton.click()
+  await t.seen(".setup-mic button", "Starting…")
+  await page.locator(".brand").click()
+  await page.getByRole("textbox", { name: "Issue link" }).fill("acme/app#1")
+  await page.getByRole("button", { name: "Open" }).click()
+  check(
+    "the pasted link opens a session without a reload",
+    await page.waitForURL(/\/sessions\//, { timeout: 15_000 }).then(() => true, () => false),
+    page.url()
+  )
+  const record = page.getByRole("button", { name: "Record discussion" })
+  await record.waitFor({ timeout: 15_000 }).catch(() => {})
+  await record.click()
+  const stop = page.getByRole("button", { name: "Stop recording" })
+  await stop.waitFor({ timeout: 10_000 }).catch(() => {})
+  await page.evaluate(() => (window as unknown as { __releaseMic: () => void }).__releaseMic())
+  await t.settle()
+  const [lateSetup, sessionTrack] = (await t.tracks()).slice(-2)
+  check(
+    "a permission answer that arrives after leaving setup releases its microphone",
+    lateSetup === "ended",
+    await t.tracks()
+  )
+  check("…and leaves the session's recording alone", sessionTrack === "live", await t.tracks())
+  await stop.click()
+  await t.settle(1500)
+  check(
+    "stopping the session's recording releases its microphone",
+    (await t.tracks()).every((state) => state === "ended"),
+    await t.tracks()
+  )
+  check(
+    "…and the session transcribes it as before",
+    await t.seen(".timeline-text", "Heard ", 20_000),
+    await page.locator(".app").innerText().catch(() => "")
+  )
+  await t.close()
+}
+
+const verifyBrowserSaved = async () => {
+  console.log("\nBrowser: the language already saved, then signing in, saving and copying")
+  await mkdir(OUT, { recursive: true })
+  const hex = await hexStub("hex", `if [ "$1" = "--version" ]; then echo "hex 0.0-stub"; exit 0; fi`)
+  const t = await browserSession({ CLAUDE_CONFIG_DIR: noClaudeLogin, HEX_BIN: hex })
+  const { page, base } = t
+  const stored = await page.request.put(`${base}/api/setup/language`, { data: { language: "en" } })
+  check("the language is saved before anyone signs in", stored.ok(), stored.status())
+
+  await page.goto(`${base}/repos/acme/shop`, { waitUntil: "networkidle" })
+  check("not signed in: the repository is gated", await t.seen(".setup .pick-heading", "Before the team sits down"))
+  await t.stubs.logIn("gh")
+  await page.route("**/api/setup", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 800))
+    await route.continue()
+  })
+  await page.getByRole("button", { name: "Check again" }).click()
+  await t.settle(2500)
+  check(
+    "signing in and Check again lifts the gate in place",
+    await t.seen(".repo-bar") && t.path() === "/repos/acme/shop" && (await page.locator(".setup").count()) === 0,
+    page.url()
+  )
+  check("…and the top bar follows", (await t.status()) !== "Not signed in", await t.status())
+  await page.unroute("**/api/setup")
+
+  await page.goto(`${base}/setup`, { waitUntil: "networkidle" })
+  await t.seen(".setup-row")
+  const english = page.getByRole("radio", { name: "English" })
+  const dutch = page.getByRole("radio", { name: "Nederlands" })
+  let releaseSave = () => {}
+  await page.route("**/api/setup/language", async (route) => {
+    await new Promise<void>((resolve) => (releaseSave = resolve))
+    await route.continue()
+  })
+  await dutch.click()
+  await t.seen(".setup-row", "Saving…")
+  check(
+    "while a language saves, the toggle and the primary button are disabled",
+    (await english.getAttribute("aria-disabled")) === "true" &&
+      (await dutch.getAttribute("aria-disabled")) === "true" && await t.start.isDisabled()
+  )
+  releaseSave()
+  await t.seen(".setup-row", "Saved")
+  await page.unroute("**/api/setup/language")
+  const afterSave = (await (await page.request.get(`${base}/api/config`)).json()) as Config
+  check(
+    "after the save, the screen and the store agree",
+    (await dutch.getAttribute("aria-checked")) === "true" && afterSave.language === "nl",
+    afterSave
+  )
+
+  await page.route("**/api/setup/language", (route) => route.fulfill({ status: 500, body: "{}" }))
+  await english.click()
+  await t.seen(".setup-error")
+  check(
+    "a failed save shows the error and the language that is stored",
+    (await dutch.getAttribute("aria-checked")) === "true" &&
+      (await english.getAttribute("aria-checked")) === "false" &&
+      (await t.rowText("Ticket language")).includes("Saved"),
+    await t.rowText("Ticket language")
+  )
+  await page.getByRole("button", { name: "Check again" }).click()
+  await t.settle()
+  check(
+    "…also after Check again",
+    (await dutch.getAttribute("aria-checked")) === "true" && (await page.locator(".setup-error").count()) === 0
+  )
+  await page.unroute("**/api/setup/language")
+
+  await dutch.focus()
+  await page.keyboard.press("ArrowRight")
+  await t.seen(".setup-row", "Saved")
+  await t.settle()
+  check(
+    "the arrow keys move the language selection and the focus",
+    (await english.getAttribute("aria-checked")) === "true" &&
+      await page.evaluate(() => document.activeElement?.textContent === "English")
+  )
+  await page.keyboard.press("ArrowLeft")
+  await t.settle()
+  check("…both ways", (await dutch.getAttribute("aria-checked")) === "true")
+
+  const setupWith = async (change: (setup: Setup) => Setup) => {
+    await page.unroute("**/api/setup")
+    await page.route("**/api/setup", async (route) => {
+      const response = await route.fetch()
+      await route.fulfill({ response, json: change((await response.json()) as Setup) })
+    })
+    await page.reload({ waitUntil: "networkidle" })
+    await t.seen(".setup-row")
+  }
+  await setupWith((setup) => ({
+    ...setup,
+    tracker: { ...setup.tracker, chosenBy: "token", chosenDetail: "GITHUB_TOKEN", logins: [] }
+  }))
+  const tracker = await t.rowText("Issue tracker")
+  check(
+    "without the sign-in method, the tracker row leaves it out",
+    tracker.includes("signed in.") && !tracker.includes("through") && tracker.includes("GITHUB_TOKEN"),
+    tracker
+  )
+  await setupWith((setup) => ({
+    ...setup,
+    tracker: {
+      ...setup.tracker,
+      ignoredCheckout: { projectPath: "acme/app", provider: "gitlab", reason: "ISSUE_TRACKER is github" }
+    }
+  }))
+  check(
+    "the ignored-checkout warning says to restart after the change",
+    (await t.rowText("Issue tracker")).includes("restart Refinements to open that project"),
+    await t.rowText("Issue tracker")
+  )
+  await setupWith((setup) => ({
+    ...setup,
+    demo: true,
+    transcriber: { engine: "biscotti", state: "ready", detail: SCRIPTED_BISCOTTI }
+  }))
+  const biscotti = await t.rowText("Transcriber")
+  check(
+    "the scripted Biscotti says it is scripted and records nothing",
+    biscotti.includes("Scripted for the demo") && !biscotti.includes("records the room"),
+    biscotti
+  )
+  await page.unroute("**/api/setup")
+
+  await page.route("**/api/setup", async (route) => {
+    const response = await route.fetch()
+    const setup = (await response.json()) as Setup
+    await route.fulfill({ response, json: { ...setup, claude: { ready: false, detail: "" } } })
+  })
+  await page.reload({ waitUntil: "networkidle" })
+  await t.seen(".setup-row")
+  await page.evaluate(() => {
+    ;(window as unknown as { __denyCopy: boolean }).__denyCopy = true
+  })
+  await page.getByRole("button", { name: "Copy claude" }).click()
+  check(
+    "a refused copy is shown and announced",
+    await t.seen("[role=alert]", "didn't allow copying"),
+    await t.rowText("Claude")
+  )
+  await page.unroute("**/api/setup")
+
+  await page.emulateMedia({ colorScheme: "light" })
+  await page.reload({ waitUntil: "networkidle" })
+  await t.seen(".setup-row")
+  const contrasts = await page.evaluate(() => {
+    const rgb = (value: string) => (value.match(/[\d.]+/g) ?? []).map(Number)
+    const luminance = ([r, g, b]: Array<number>) => {
+      const channel = (c: number) => {
+        const v = c / 255
+        return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+      }
+      return 0.2126 * channel(r!) + 0.7152 * channel(g!) + 0.0722 * channel(b!)
+    }
+    const background = (element: Element | null): Array<number> => {
+      for (let current = element; current !== null; current = current.parentElement) {
+        const color = rgb(getComputedStyle(current).backgroundColor)
+        if (color.length === 3 || color[3]! > 0.5) return color.slice(0, 3)
+      }
+      return [255, 255, 255]
+    }
+    return Array.from(document.querySelectorAll(".setup-state, .topbar-status")).map((element) => {
+      const a = luminance(rgb(getComputedStyle(element).color))
+      const b = luminance(background(element))
+      return {
+        text: (element as HTMLElement).innerText,
+        ratio: Math.round(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)) * 100) / 100
+      }
+    })
+  })
+  check(
+    "in light mode every status reads at 4.5:1 or better",
+    contrasts.length > 0 && contrasts.every((c) => c.ratio >= 4.5),
+    contrasts
+  )
+  await page.emulateMedia({ colorScheme: "dark" })
+
+  await page.setViewportSize({ width: 320, height: 800 })
+  await page.route("**/api/config", async (route) => {
+    const response = await route.fetch()
+    const config = (await response.json()) as Config
+    await route.fulfill({
+      response,
+      json: { ...config, claudeReady: true, transcriber: { engine: "biscotti", available: false, detail: "" } }
+    })
+  })
+  await page.reload({ waitUntil: "networkidle" })
+  await page.locator(".topbar-status", { hasText: "Biscotti not ready" }).waitFor({ timeout: 5000 }).catch(() => {})
+  const widths = await page.evaluate(() => ({
+    page: document.documentElement.scrollWidth,
+    topbar: document.querySelector(".topbar")!.scrollWidth
+  }))
+  check(
+    "at 320 px with Biscotti not ready, nothing overflows",
+    (await t.status()) === "Biscotti not ready" && widths.page <= 320 && widths.topbar <= 320,
+    { status: await t.status(), ...widths }
+  )
+  await t.shot("7-narrow")
+  await page.unroute("**/api/config")
   await t.close()
 }
 
@@ -776,10 +1218,13 @@ const parts: Record<string, () => Promise<void>> = {
   demo: verifyDemo,
   claude: verifyClaude,
   browser: verifyBrowser,
-  "browser-ready": verifyBrowserReady
+  "browser-ready": verifyBrowserReady,
+  "browser-saved": verifyBrowserSaved
 }
 
-const chosen = only === undefined ? Object.keys(parts).filter((name) => name !== "browser-ready") : [only]
+const chosen = only === undefined
+  ? Object.keys(parts).filter((name) => name !== "browser-ready" && name !== "browser-saved")
+  : [only]
 const unknown = chosen.filter((name) => parts[name] === undefined)
 if (unknown.length > 0) {
   console.error(`Unknown part “${unknown.join(", ")}”. Use one of: ${Object.keys(parts).join(", ")}.`)
@@ -787,7 +1232,7 @@ if (unknown.length > 0) {
 }
 for (const name of chosen) await parts[name]!()
 await rm(work, { recursive: true, force: true })
-if (only === "browser-ready") process.exit(failures.length === 0 ? 0 : 1)
+if (only === "browser-ready" || only === "browser-saved") process.exit(failures.length === 0 ? 0 : 1)
 console.log(
   failures.length === 0
     ? "\nThe setup check passes."

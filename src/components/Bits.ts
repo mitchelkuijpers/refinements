@@ -1,23 +1,48 @@
 import type { Language } from "#domain/Session"
+import { Component, Mount } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
-import { Cause } from "effect"
+import { Cause, Effect } from "effect"
+
+const MOVES: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }
+
+const MoveWithArrowKeys = Mount.make("MoveWithArrowKeys", {}, (group: HTMLElement) =>
+  Effect.callback<never>(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const step = MOVES[event.key]
+      if (step === undefined) return
+      const radios = Array.from(group.querySelectorAll<HTMLButtonElement>("[role=radio]"))
+      const from = radios.findIndex((radio) => radio === document.activeElement)
+      if (from === -1) return
+      event.preventDefault()
+      const next = radios[(from + step + radios.length) % radios.length]!
+      if (next.getAttribute("aria-disabled") === "true") return
+      next.focus()
+      next.click()
+    }
+    group.addEventListener("keydown", onKey)
+    return Effect.sync(() => group.removeEventListener("keydown", onKey))
+  }).pipe(Effect.as(Component.noop)))
 
 export const LanguageToggle = <M>(
   h: Html.H<M>,
   language: Language,
-  onPick: (language: Language) => M
+  onPick: (language: Language) => M,
+  disabled = false
 ) =>
-  h.div.class("segmented").attrs({ role: "radiogroup", "aria-label": "Ticket language" }).children(
-    (["nl", "en"] as const).map((option) =>
-      h.button.key(option).attrs({
-        type: "button",
-        role: "radio",
-        "aria-checked": language === option ? "true" : "false"
-      }).class(language === option && "selected").on("click", onPick(option)).children(
-        option === "nl" ? "Nederlands" : "English"
+  h.div.class("segmented").attrs({ role: "radiogroup", "aria-label": "Ticket language" })
+    .onMount(MoveWithArrowKeys()).children(
+      (["nl", "en"] as const).map((option) =>
+        h.button.key(option).attrs({
+          type: "button",
+          role: "radio",
+          "aria-checked": language === option ? "true" : "false",
+          tabindex: language === option ? "0" : "-1",
+          "aria-disabled": disabled ? "true" : "false"
+        }).class(language === option && "selected").on("click", onPick(option)).children(
+          option === "nl" ? "Nederlands" : "English"
+        )
       )
     )
-  )
 
 export const Readiness = <M>(h: Html.H<M>, value: number, size: "small" | "large", note = "") => {
   const radius = size === "large" ? 30 : 16

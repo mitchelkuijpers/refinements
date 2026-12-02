@@ -441,7 +441,7 @@ export const statusOf = (account: AccountInfo): ClaudeStatus => {
   if (isSet(account.tokenSource)) return { ready: true, detail: `Signed in to Claude through ${account.tokenSource}.` }
   return {
     ready: false,
-    detail: "No Claude login: run claude and sign in, or set ANTHROPIC_API_KEY in the settings file."
+    detail: "No Claude login found."
   }
 }
 

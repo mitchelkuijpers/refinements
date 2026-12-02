@@ -340,6 +340,11 @@ textarea {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 0 0 1px var(--line);
 }
 
+.segmented button[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.6;
+}
+
 .pill {
   display: inline-flex;
   align-items: center;
@@ -1648,13 +1653,21 @@ a.ref:hover {
 :root {
   --attention: #ff8f7f;
   --attention-soft: rgba(255, 143, 127, 0.1);
+  --ok-text: var(--ok);
+  --mid-text: var(--mid);
 }
 
 @media (prefers-color-scheme: light) {
   :root {
     --attention: #c2372b;
     --attention-soft: #fdf0ee;
+    --ok-text: #007a4a;
+    --mid-text: #946100;
   }
+}
+
+.app-page {
+  display: contents;
 }
 
 .topbar-status {
@@ -1694,7 +1707,12 @@ a.ref:hover {
 }
 
 .topbar-status.tone-soft {
-  color: var(--mid);
+  color: var(--mid-text);
+}
+
+.topbar-status.tone-neutral .topbar-dot {
+  background: transparent;
+  border: 2px dashed var(--line-strong);
 }
 
 .topbar-status.tone-soft .topbar-dot {
@@ -1705,6 +1723,18 @@ a.ref:hover {
 .app-loading {
   justify-content: center;
   margin-top: 96px;
+}
+
+.app-config-failed .pick-empty {
+  max-width: 34em;
+  text-align: center;
+}
+
+.app-config-actions {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: center;
 }
 
 .setup {
@@ -1824,7 +1854,7 @@ a.ref:hover {
 }
 
 .setup-state.tone-ok {
-  color: var(--ok);
+  color: var(--ok-text);
 }
 
 .setup-state.tone-action {
@@ -1832,7 +1862,7 @@ a.ref:hover {
 }
 
 .setup-state.tone-soft {
-  color: var(--mid);
+  color: var(--mid-text);
 }
 
 .setup-line {
@@ -1849,7 +1879,7 @@ a.ref:hover {
 }
 
 .setup-line a {
-  color: var(--ok);
+  color: var(--ok-text);
   font-weight: 600;
 }
 
@@ -1874,6 +1904,19 @@ a.ref:hover {
 .setup-detail {
   font-family: var(--mono);
   font-size: 12px;
+}
+
+.setup-command-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.setup-copy-failed {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--attention);
 }
 
 .setup-command {
@@ -1996,7 +2039,7 @@ a.ref:hover {
   font: 600 11px var(--mono);
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--ok);
+  color: var(--ok-text);
 }
 
 .setup-language {
@@ -2078,6 +2121,13 @@ a.ref:hover {
   }
 
   .topbar {
+    gap: 12px;
     padding: 12px 16px;
+  }
+
+  .topbar-status {
+    white-space: normal;
+    line-height: 1.25;
+    text-align: right;
   }
 }

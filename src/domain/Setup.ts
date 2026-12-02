@@ -61,6 +61,8 @@ export const Setup = Schema.Struct({
 })
 export type Setup = typeof Setup.Type
 
+export const SCRIPTED_BISCOTTI = "Demo mode: a scripted Biscotti"
+
 export const MicrophoneTest = Schema.Struct({ text: Schema.String })
 export type MicrophoneTest = typeof MicrophoneTest.Type
 

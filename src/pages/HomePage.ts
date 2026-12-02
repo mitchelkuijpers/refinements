@@ -93,12 +93,15 @@ export const HomePageNoDeps = Html.component({
       UpdatedIssue: ({ value }) => $.evolve({ issue: value, error: null }),
       SubmittedIssue: () => {
         if ($.model.issue.trim() === "") return $.model
-        const config = AsyncResult.isSuccess($.queries.config) ? $.queries.config.value : null
+        if (!AsyncResult.isSuccess($.queries.config)) {
+          return $.evolve({ error: "The settings haven't loaded yet. Try again in a moment." })
+        }
+        const config = $.queries.config.value
         return $.evolve({ error: null }).run(
           CreateSession.make({
             issue: $.model.issue,
-            repoPath: config?.defaultRepoPath ?? "",
-            language: config?.language ?? "nl"
+            repoPath: config.defaultRepoPath,
+            language: config.language ?? "nl"
           })
         )
       },
@@ -143,7 +146,7 @@ export const HomePageNoDeps = Html.component({
           "aria-label": "Issue link"
         }).value(model.issue).on("input", ({ value }) => HomePageMessage.UpdatedIssue({ value })),
         model.issue.trim() !== "" &&
-          h.button.class("button primary").attr("type", "submit").disabled(creating).children(
+          h.button.class("button primary").attr("type", "submit").disabled(creating || config === null).children(
             creating ? h.span.class("spinner") : null,
             creating ? "Opening…" : "Open"
           )

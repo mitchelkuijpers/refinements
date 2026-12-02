@@ -83,7 +83,7 @@ export class Hex extends Context.Service<Hex, {
             detail: problem.state === "not-answering" ? "Hex didn't answer within 5 seconds." : problem.message
           })
         ),
-        Effect.tap((status) => status.available ? Ref.set(known, Option.some(status)) : Effect.void)
+        Effect.tap((status) => Ref.set(known, status.available ? Option.some(status) : Option.none()))
       )
 
       return Hex.of({
