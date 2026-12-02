@@ -13,7 +13,7 @@ issue ─────────▶ talk (Hex or Biscotti, local) ──▶ Cla
 ## How a session goes
 
 1. **Pick a repository**: your GitLab projects or GitHub repositories, most recently active first, with how many issues carry the `ready-for-refinement` label. The app stays on it until you click Change. Pasting an issue link still works as a shortcut.
-2. **Pick a ticket**: the labelled issues, with their open "is blocked by" links (GitLab Premium, or GitHub issue dependencies). "Help me pick" has Claude read the issues (not the code) and suggest an order, marking ones that are unclear or too big. The project is cloned into `.repos/` (or `REPO_PATH` is used), and the ticket language is Nederlands or English.
+2. **Pick a ticket**: the labelled issues, with their open "is blocked by" links (GitLab Premium, or GitHub issue dependencies). "Help me pick" has Claude read the issues (not the code) and suggest an order, marking ones that are unclear or too big. The project is cloned into `.repos/` (or `REPO_PATH` is used), and the ticket language is Nederlands or English. It starts from the language chosen at setup, and a project remembers the language of its last session.
 3. **Talk**: press the big red button (or the space bar) and discuss the ticket. Hex transcribes each recording locally; with [Biscotti](#hex-or-biscotti) the recording happens there and comes back with speaker names.
 4. **Grill**: Claude (Agent SDK, read-only `Read`/`Grep`/`Glob` in the checkout) reads the issue, the comments and what you said, explores the code, and asks concrete questions with file references. Answer each one out loud, type it, or skip it. When a round is done, the next one starts by itself; the readiness ring shows how close the ticket is to ready.
 5. **Draft**: "Write the ticket" turns everything into a Markdown description with goal, scope, out of scope, acceptance criteria, technical notes and open questions. Edit it if you want.
@@ -53,7 +53,7 @@ A session remembers which tracker its issue lives in; sessions from before GitHu
 
 With Biscotti the record button opens `biscotti://record?title=Refinement group/project#12 · discussion`, which starts a recording there right away. The session shows "Recording in Biscotti"; stop the recording in Biscotti when you're done. The app then looks the meeting up through Biscotti's local MCP server (`http://127.0.0.1:8516/mcp`), waits for the transcript and adds it to the session by itself, as a discussion fragment or as the answer to the question you recorded it for. "Don't import" stops waiting; the recording stays in Biscotti. Speaker names are what Biscotti knows the moment its transcript is ready: a voice it hasn't put a name to arrives as `Speaker 2`, and names you give it afterwards stay in Biscotti.
 
-`BISCOTTI_MCP_URL` and `BISCOTTI_OPEN` (the command that opens a `biscotti://` link, `open` by default) are there for testing. `node scripts/fake-biscotti.ts` is a stand-in for Biscotti's MCP server that prints the two settings to use with it, and `pnpm verify:transcription` runs both engines against stand-ins: a stub `hex` CLI and that fake, through the API and in a browser.
+`BISCOTTI_MCP_URL` and `BISCOTTI_OPEN` (the command that opens a `biscotti://` link, `open` by default) are there for testing. `node scripts/fake-biscotti.ts` is a stand-in for Biscotti's MCP server that prints the two settings to use with it, and `pnpm verify:transcription` runs both engines against stand-ins: a stub `hex` CLI and that fake, through the API and in a browser. `pnpm verify:setup` does the same for the setup screen: stub `gh`, `glab` and `hex` CLIs, a stub GitHub API and a fake microphone, through the API and in a browser, with screenshots in `test-results/setup/`.
 
 ## Install it (on the Mac with Hex or Biscotti)
 
@@ -62,9 +62,11 @@ npm install -g https://github.com/mitchelkuijpers/refinements/releases/download/
 refinements                                 # http://localhost:5180, opens the browser
 ```
 
-Needs Node 22.12+, [Hex](https://github.com/anomalyco/hex) in Applications (or its `hex` CLI on `PATH`, or `HEX_BIN`) or Biscotti (`TRANSCRIBER=biscotti`), and Claude credentials (`ANTHROPIC_API_KEY` or a Claude Code login). The home page shows whether the transcriber and the issue tracker are reachable. Each [release](https://github.com/mitchelkuijpers/refinements/releases) has its own install line; the same command updates.
+Needs Node 22.12+, [Hex](https://github.com/anomalyco/hex) in Applications (or its `hex` CLI on `PATH`, or `HEX_BIN`) or Biscotti (`TRANSCRIBER=biscotti`), and Claude credentials (a Claude Code login, or `ANTHROPIC_API_KEY` when there is no login). Each [release](https://github.com/mitchelkuijpers/refinements/releases) has its own install line; the same command updates.
 
-Sign in with `glab auth login` or `gh auth login`. The first run creates `~/.config/refinements/.env` from `.env.example` for everything else; a `GITLAB_TOKEN` or `GITHUB_TOKEN` set there wins over the CLI. Sessions and project checkouts go to `~/.local/share/refinements`. `refinements --demo` runs it without an issue tracker or Claude (its sessions are kept apart; with `TRANSCRIBER=biscotti` it also plays a scripted Biscotti, unless `BISCOTTI_MCP_URL` is set), and `refinements --help` lists the options.
+The first run opens a setup screen. It checks the issue tracker, Claude, the transcriber and the microphone, and says how to fix what is missing. Fix it in another terminal, press **Check again**, and carry on: no restart. It asks for the ticket language once, and the top bar keeps showing the status; click it to come back. Without Hex or Claude you can still start and type notes.
+
+Sign in with `glab auth login` or `gh auth login`. A Claude Code login is used when there is one; `ANTHROPIC_API_KEY` only when there is none. The first run creates `~/.config/refinements/.env` from `.env.example` for everything else; a `GITLAB_TOKEN` or `GITHUB_TOKEN` set there wins over the CLI. Sessions and project checkouts go to `~/.local/share/refinements`. `refinements --demo` runs it without an issue tracker or Claude (its sessions are kept apart; with `TRANSCRIBER=biscotti` it also plays a scripted Biscotti, unless `BISCOTTI_MCP_URL` is set), and `refinements --help` lists the options.
 
 ## Start it in a project
 
