@@ -37,6 +37,8 @@ import { SessionStore, type StoredSession } from "./SessionStore.ts"
 import { Transcriber } from "./Transcriber.ts"
 import { transcriptNote } from "./TranscriptNote.ts"
 
+const LONGEST_MICROPHONE_TEST_BYTES = 5 * 1024 * 1024
+
 export class Refinements extends Context.Service<Refinements, {
   readonly config: Effect.Effect<AppConfig>
   readonly setup: Effect.Effect<Setup>
@@ -341,7 +343,15 @@ export class Refinements extends Context.Service<Refinements, {
               message: "Biscotti records by itself, so there is no microphone to test here."
             })
           }
-          const text = yield* transcriber.transcribe(audio, mime)
+          if (audio.byteLength > LONGEST_MICROPHONE_TEST_BYTES) {
+            return yield* new BadRequest({ message: "That recording is too long for a microphone test." })
+          }
+          const text = yield* transcriber.transcribe(audio, mime).pipe(
+            Effect.timeoutOrElse({
+              duration: "1 minute",
+              orElse: () => Effect.fail(new TranscriberError({ message: "Hex took too long." }))
+            })
+          )
           if (text === "") return yield* new NoSpeech()
           return { text }
         }),

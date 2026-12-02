@@ -414,6 +414,12 @@ const isSet = (value: string | undefined) => value !== undefined && value !== ""
 interface Credentials {
   readonly status: ClaudeStatus
   readonly env: NodeJS.ProcessEnv
+  readonly throughApiKey: boolean
+}
+
+interface Probe {
+  readonly answered: boolean
+  readonly status: ClaudeStatus
 }
 
 export const statusOf = (account: AccountInfo): ClaudeStatus => {
@@ -462,59 +468,75 @@ const layerLive = Layer.effect(
       ? Option.none<NodeJS.ProcessEnv>()
       : Option.some<NodeJS.ProcessEnv>({ ...withoutApiKey, ANTHROPIC_API_KEY: apiKey })
 
+    const hideApiKey = (text: string) =>
+      apiKey === undefined || apiKey.trim() === "" ? text : text.replaceAll(apiKey, "(the API key)")
+
     const account = (env: NodeJS.ProcessEnv) =>
       Effect.gen(function*() {
         const abort = new AbortController()
         yield* Effect.addFinalizer(() => Effect.sync(() => abort.abort()))
-        const session = query({
-          prompt: neverPrompt,
-          options: {
-            env,
-            tools: [],
-            settingSources: [],
-            permissionMode: "dontAsk",
-            persistSession: false,
-            abortController: abort
-          }
-        })
+        const session = yield* Effect.try(() =>
+          query({
+            prompt: neverPrompt,
+            options: {
+              env,
+              tools: [],
+              settingSources: [],
+              permissionMode: "dontAsk",
+              persistSession: false,
+              abortController: abort
+            }
+          })
+        )
         yield* Effect.addFinalizer(() => Effect.sync(() => session.close()))
-        return yield* Effect.tryPromise(() => session.accountInfo())
+        const info = yield* Effect.tryPromise(() => session.accountInfo())
+        return { answered: true, status: statusOf(info) } satisfies Probe
       }).pipe(
         Effect.scoped,
         Effect.timeoutOrElse({
           duration: "30 seconds",
           orElse: () =>
-            Effect.succeed<ClaudeStatus>({ ready: false, detail: "Claude didn't answer within 30 seconds." })
+            Effect.succeed<Probe>({
+              answered: false,
+              status: { ready: false, detail: "Claude didn't answer within 30 seconds." }
+            })
         }),
-        Effect.map((answer) => "ready" in answer ? answer : statusOf(answer)),
         Effect.catch((error) =>
-          Effect.succeed<ClaudeStatus>({
-            ready: false,
-            detail: `Couldn't start Claude: ${error.cause instanceof Error ? error.cause.message : String(error.cause)}`
+          Effect.succeed<Probe>({
+            answered: false,
+            status: {
+              ready: false,
+              detail: `Couldn't start Claude: ${
+                hideApiKey(error.cause instanceof Error ? error.cause.message : String(error.cause))
+              }`
+            }
           })
         )
       )
 
     const loginBeforeApiKey = Effect.gen(function*() {
       const login = yield* account(withoutApiKey)
-      if (Option.isNone(withApiKey)) return { status: login, env: withoutApiKey } satisfies Credentials
-      if (!login.ready) return { status: yield* account(withApiKey.value), env: withApiKey.value } satisfies Credentials
-      return {
-        status: { ready: true, detail: `${login.detail} ANTHROPIC_API_KEY is set but not used.` },
-        env: withoutApiKey
-      } satisfies Credentials
+      const throughLogin = (status: ClaudeStatus): Credentials => ({ status, env: withoutApiKey, throughApiKey: false })
+      if (Option.isNone(withApiKey) || !login.answered) return throughLogin(login.status)
+      if (login.status.ready) {
+        return throughLogin({ ready: true, detail: `${login.status.detail} ANTHROPIC_API_KEY is set but not used.` })
+      }
+      const keyed = yield* account(withApiKey.value)
+      return { status: keyed.status, env: withApiKey.value, throughApiKey: true } satisfies Credentials
     })
 
     const known = yield* Ref.make(Option.none<Credentials>())
     const oneProbeAtATime = yield* Semaphore.make(1)
-    const credentials = Effect.gen(function*() {
-      const cached = yield* Ref.get(known)
-      if (Option.isSome(cached) && cached.value.status.ready) return cached.value
-      const fresh = yield* loginBeforeApiKey
-      yield* Ref.set(known, Option.some(fresh))
-      return fresh
-    }).pipe(oneProbeAtATime.withPermits(1))
-    const status = Effect.map(credentials, (found) => found.status)
+    const found = (stillGood: (credentials: Credentials) => boolean) =>
+      Effect.gen(function*() {
+        const cached = yield* Ref.get(known)
+        if (Option.isSome(cached) && stillGood(cached.value)) return cached.value
+        const fresh = yield* loginBeforeApiKey
+        yield* Ref.set(known, Option.some(fresh))
+        return fresh
+      }).pipe(oneProbeAtATime.withPermits(1))
+    const credentials = found((last) => last.status.ready)
+    const status = Effect.map(found((last) => last.status.ready && !last.throughApiKey), (last) => last.status)
     yield* Effect.forkScoped(status)
 
     const run = <A>(
@@ -526,11 +548,11 @@ const layerLive = Layer.effect(
       Effect.gen(function*() {
         const abort = new AbortController()
         yield* Effect.addFinalizer(() => Effect.sync(() => abort.abort()))
-        const { env } = yield* credentials
+        const env = Option.isNone(withApiKey) ? withoutApiKey : (yield* credentials).env
         let agentSessionId: string | undefined
         const result = yield* Stream.fromAsyncIterable(
           query({ prompt, options: { ...options, env, model, abortController: abort } }),
-          (cause) => new ClaudeError({ message: cause instanceof Error ? cause.message : String(cause) })
+          (cause) => new ClaudeError({ message: hideApiKey(cause instanceof Error ? cause.message : String(cause)) })
         ).pipe(
           Stream.tap((message) => {
             if ("session_id" in message && typeof message.session_id === "string") agentSessionId = message.session_id
