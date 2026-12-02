@@ -1,12 +1,14 @@
 import { Config, Context, Effect, Layer, Option } from "effect"
 import type { TranscriberError } from "../src/domain/Api.ts"
 import { TranscriberEngine } from "../src/domain/Capture.ts"
+import type { TranscriberState } from "../src/domain/Setup.ts"
 import { Biscotti, type CaptureCheck, type PendingCapture } from "./Biscotti.ts"
 import { DemoMode } from "./Demo.ts"
 import { Hex } from "./Hex.ts"
 
 export interface TranscriberStatus {
   readonly available: boolean
+  readonly state: TranscriberState
   readonly detail: string
 }
 
@@ -14,11 +16,13 @@ export type TranscriberShape =
   | {
     readonly engine: "hex"
     readonly status: Effect.Effect<TranscriberStatus>
+    readonly probe: Effect.Effect<TranscriberStatus>
     readonly transcribe: (audio: Uint8Array, mime: string) => Effect.Effect<string, TranscriberError>
   }
   | {
     readonly engine: "biscotti"
     readonly status: Effect.Effect<TranscriberStatus>
+    readonly probe: Effect.Effect<TranscriberStatus>
     readonly start: (title: string) => Effect.Effect<void, TranscriberError>
     readonly check: (capture: PendingCapture) => Effect.Effect<CaptureCheck>
   }
@@ -35,7 +39,7 @@ export class Transcriber extends Context.Service<Transcriber, TranscriberShape>(
     Transcriber,
     Effect.gen(function*() {
       const hex = yield* Hex
-      return Transcriber.of({ engine: "hex", status: hex.status, transcribe: hex.transcribe })
+      return Transcriber.of({ engine: "hex", status: hex.status, probe: hex.probe, transcribe: hex.transcribe })
     })
   ).pipe(Layer.provide(Hex.layer))
 
@@ -46,6 +50,7 @@ export class Transcriber extends Context.Service<Transcriber, TranscriberShape>(
       return Transcriber.of({
         engine: "biscotti",
         status: biscotti.status,
+        probe: biscotti.status,
         start: biscotti.start,
         check: biscotti.check
       })

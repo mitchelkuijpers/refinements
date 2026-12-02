@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { Language } from "./Session.ts"
 
 export const Project = Schema.Struct({
   path: Schema.String,
@@ -34,6 +35,7 @@ export const Refined = Schema.Struct({
 export const Backlog = Schema.Struct({
   project: Schema.String,
   label: Schema.String,
+  language: Language,
   candidates: Schema.Array(Candidate),
   refinedToday: Schema.Array(Refined)
 })

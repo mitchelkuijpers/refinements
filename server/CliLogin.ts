@@ -1,8 +1,11 @@
 import { NodeHttpClient } from "@effect/platform-node"
 import { Config, Effect, FileSystem, Option, Redacted, Ref, Schema, Semaphore, Stream } from "effect"
+import { HttpClient, HttpClientRequest } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { EnvHttpProxyAgent, interceptors, ProxyAgent } from "undici"
 import type { Provider } from "../src/domain/Provider.ts"
+import type { SignedInThrough } from "../src/domain/Setup.ts"
+import { Launch } from "./Launch.ts"
 
 export interface Network {
   readonly proxy: Option.Option<string>
@@ -16,6 +19,7 @@ export interface Login {
   readonly token: Effect.Effect<Option.Option<Redacted.Redacted>>
   readonly renewToken: (refused: Redacted.Redacted) => Effect.Effect<boolean>
   readonly configured: boolean
+  readonly through: SignedInThrough | null
   readonly network: Network
 }
 
@@ -89,7 +93,9 @@ const tokenFrom = (
         if (Option.isSome(renewed)) yield* Ref.set(current, renewed)
         return differsFrom(refused)(renewed)
       }).pipe(oneAtATime.withPermits(1))
-    return { token: Ref.get(current), renewToken, configured: Option.isSome(yield* Ref.get(current)) }
+    const configured = Option.isSome(yield* Ref.get(current))
+    const through: SignedInThrough | null = Option.isSome(fromSettings) ? "settings" : configured ? "cli" : null
+    return { token: Ref.get(current), renewToken, configured, through }
   })
 
 const environmentNetwork = (proxy: Option.Option<string>): Network => ({
@@ -101,6 +107,7 @@ const environmentNetwork = (proxy: Option.Option<string>): Network => ({
 const hostOf = (url: string) => URL.parse(url)?.host ?? url
 
 const chooseHost = Effect.fnUntraced(function*(input: {
+  readonly provider: Provider
   readonly url: Option.Option<string>
   readonly settingsToken: Option.Option<Redacted.Redacted>
   readonly publicHost: string
@@ -108,7 +115,8 @@ const chooseHost = Effect.fnUntraced(function*(input: {
 }) {
   const settingsHost = Option.getOrElse(Option.map(input.url, hostOf), () => input.publicHost)
   const explicit = Option.map(input.url, hostOf)
-  const fromProject = yield* setting("PROJECT_HOST")
+  const { checkout } = yield* Launch
+  const fromProject = Option.fromNullishOr(checkout?.provider === input.provider ? checkout.host : null)
   const name = Option.isSome(explicit)
     ? explicit.value
     : Option.isSome(fromProject)
@@ -123,6 +131,7 @@ export const gitLabLogin = Effect.gen(function*() {
   const glab = (...args: ReadonlyArray<string>) => cli("glab", args)
   const url = yield* setting("GITLAB_URL")
   const { name, settingsToken } = yield* chooseHost({
+    provider: "gitlab",
     url,
     settingsToken: yield* tokenSetting("GITLAB_TOKEN"),
     publicHost: "gitlab.com",
@@ -176,6 +185,7 @@ export const gitHubLogin = Effect.gen(function*() {
       ))
   })
   const { name, settingsToken } = yield* chooseHost({
+    provider: "github",
     url,
     settingsToken: yield* tokenSetting("GITHUB_TOKEN"),
     publicHost: "github.com",
@@ -223,7 +233,10 @@ export const makeHttpClient = Effect.fnUntraced(function*(network: Network) {
     (agent) => Effect.promise(() => agent.close())
   )
   const followingRedirects = dispatcher.compose(interceptors.redirect({ maxRedirections: 5 }))
-  return yield* NodeHttpClient.makeUndici.pipe(Effect.provideService(NodeHttpClient.Dispatcher, followingRedirects))
+  const client = yield* NodeHttpClient.makeUndici.pipe(
+    Effect.provideService(NodeHttpClient.Dispatcher, followingRedirects)
+  )
+  return HttpClient.mapRequest(client, HttpClientRequest.setHeader("User-Agent", "refinements"))
 })
 
 export interface GitNetwork {

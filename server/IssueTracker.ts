@@ -3,8 +3,10 @@ import type { IssueTrackerError } from "../src/domain/Api.ts"
 import type { Blocker } from "../src/domain/Project.ts"
 import type { Provider } from "../src/domain/Provider.ts"
 import type { Draft, Issue } from "../src/domain/Session.ts"
+import type { TrackerChosenBy } from "../src/domain/Setup.ts"
 import { gitHubLogin, gitLabLogin } from "./CliLogin.ts"
 import { DemoMode } from "./Demo.ts"
+import { Launch } from "./Launch.ts"
 
 export interface ProjectInfo {
   readonly path: string
@@ -37,33 +39,55 @@ export const LabelsConfig = Config.all({
 
 const isSet = (name: string) => Config.String(name).pipe(Config.withDefault(""), Config.map((value) => value !== ""))
 
-const ProviderSettings: Config.Config<Option.Option<Provider>> = Config.all({
+export interface TrackerChoice {
+  readonly provider: Provider
+  readonly chosenBy: TrackerChosenBy
+  readonly chosenDetail: string
+}
+
+const TrackerSettings: Config.Config<Option.Option<TrackerChoice>> = Config.all({
   explicit: Config.Literals(["", "gitlab", "github"], "ISSUE_TRACKER").pipe(Config.withDefault("")),
   gitlabToken: isSet("GITLAB_TOKEN"),
   githubToken: isSet("GITHUB_TOKEN")
 }).pipe(
-  Config.map(({ explicit, githubToken, gitlabToken }) =>
+  Config.map(({ explicit, githubToken, gitlabToken }): Option.Option<TrackerChoice> =>
     explicit !== ""
-      ? Option.some(explicit)
+      ? Option.some({ provider: explicit, chosenBy: "setting", chosenDetail: "ISSUE_TRACKER" })
       : githubToken && !gitlabToken
-      ? Option.some("github")
+      ? Option.some({ provider: "github", chosenBy: "token", chosenDetail: "GITHUB_TOKEN" })
       : gitlabToken
-      ? Option.some("gitlab")
+      ? Option.some({ provider: "gitlab", chosenBy: "token", chosenDetail: "GITLAB_TOKEN" })
       : Option.none()
   )
 )
 
-export const ProviderConfig: Config.Config<Provider> = ProviderSettings.pipe(
-  Config.map(Option.getOrElse((): Provider => "gitlab"))
+const nothingChosen: TrackerChoice = { provider: "gitlab", chosenBy: "nothing", chosenDetail: "" }
+
+export const ProviderConfig: Config.Config<Provider> = TrackerSettings.pipe(
+  Config.map((choice) => Option.getOrElse(choice, () => nothingChosen).provider)
 )
 
-export const resolveProvider = Effect.gen(function*() {
-  const settled = yield* ProviderSettings
-  if (Option.isSome(settled)) return settled.value
-  if ((yield* gitLabLogin).configured) return "gitlab"
-  if ((yield* gitHubLogin).configured) return "github"
-  return "gitlab"
+export const settingsChoice = Effect.gen(function*() {
+  return Option.getOrElse(yield* TrackerSettings, () => nothingChosen)
 })
+
+export const chooseTracker = Effect.gen(function*() {
+  const { checkout } = yield* Launch
+  if (checkout !== null) {
+    return { provider: checkout.provider, chosenBy: "checkout", chosenDetail: checkout.projectPath } as TrackerChoice
+  }
+  const settled = yield* TrackerSettings
+  if (Option.isSome(settled)) return settled.value
+  if ((yield* gitLabLogin).configured) {
+    return { provider: "gitlab", chosenBy: "cli", chosenDetail: "glab" } as TrackerChoice
+  }
+  if ((yield* gitHubLogin).configured) {
+    return { provider: "github", chosenBy: "cli", chosenDetail: "gh" } as TrackerChoice
+  }
+  return nothingChosen
+})
+
+export const resolveProvider = Effect.map(chooseTracker, (choice) => choice.provider)
 
 export class IssueTracker extends Context.Service<IssueTracker, {
   readonly provider: Provider
@@ -77,11 +101,16 @@ export class IssueTracker extends Context.Service<IssueTracker, {
   readonly listCandidates: (projectPath: string) => Effect.Effect<ReadonlyArray<CandidateInfo>, IssueTrackerError>
   readonly checkoutProject: (projectPath: string) => Effect.Effect<string, IssueTrackerError>
 }>()("refinements/IssueTracker") {
+  static readonly layerFor = (provider: Provider) =>
+    Layer.unwrap(Effect.gen(function*() {
+      if (yield* DemoMode) return (yield* Effect.promise(() => import("./IssueTrackerFake.ts"))).layer
+      return provider === "github"
+        ? (yield* Effect.promise(() => import("./GitHub.ts"))).layer
+        : (yield* Effect.promise(() => import("./GitLab.ts"))).layer
+    }))
+
   static readonly layer = Layer.unwrap(Effect.gen(function*() {
-    if (yield* DemoMode) return (yield* Effect.promise(() => import("./IssueTrackerFake.ts"))).layer
-    const provider = yield* resolveProvider
-    return provider === "github"
-      ? (yield* Effect.promise(() => import("./GitHub.ts"))).layer
-      : (yield* Effect.promise(() => import("./GitLab.ts"))).layer
+    if (yield* DemoMode) return IssueTracker.layerFor("gitlab")
+    return IssueTracker.layerFor(yield* resolveProvider)
   }))
 }

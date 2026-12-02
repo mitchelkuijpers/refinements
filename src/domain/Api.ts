@@ -2,6 +2,7 @@ import { Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api"
 import { Backlog, Project, Triage } from "./Project.ts"
 import { Config, DecisionStatus, Draft, Language, Session, SessionSummary } from "./Session.ts"
+import { MicrophoneTest, Setup } from "./Setup.ts"
 
 export class BadRequest extends Schema.TaggedError<BadRequest, { readonly brand: unique symbol }>()("BadRequest", {
   message: Schema.String
@@ -72,6 +73,20 @@ export class SystemGroup extends HttpApiGroup.make("system")
   }))
 {}
 
+export class SetupGroup extends HttpApiGroup.make("setup")
+  .add(HttpApiEndpoint.get("check", "/setup", { success: Setup }))
+  .add(HttpApiEndpoint.put("language", "/setup/language", {
+    payload: Schema.Struct({ language: Language }),
+    success: Setup
+  }))
+  .add(HttpApiEndpoint.post("microphone", "/setup/microphone", {
+    query: { mime: Schema.String },
+    payload: Schema.Uint8Array.pipe(HttpApiSchema.asUint8Array()),
+    success: MicrophoneTest,
+    error: [BadRequest, NoSpeech, TranscriberError]
+  }))
+{}
+
 export class SessionsGroup extends HttpApiGroup.make("sessions")
   .add(HttpApiEndpoint.get("list", "/sessions", { success: Schema.Array(SessionSummary) }))
   .add(HttpApiEndpoint.post("create", "/sessions", {
@@ -103,6 +118,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
   }))
   .add(HttpApiEndpoint.post("importCapture", "/sessions/:id/capture/import", {
     params: sessionId,
+    query: { capture: Schema.optionalKey(Schema.String) },
     success: Session,
     error: [SessionNotFound, BadRequest, NoSpeech, TranscriberError]
   }))
@@ -159,6 +175,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
 
 export class RefinementsApi extends HttpApi.make("refinements")
   .add(SystemGroup)
+  .add(SetupGroup)
   .add(SessionsGroup)
   .prefix("/api")
 {}

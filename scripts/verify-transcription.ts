@@ -4,7 +4,7 @@ import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { createServer as createHttpServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { chromium } from "playwright"
+import { chromium, type Page } from "playwright"
 import { createServer as createVite } from "vite"
 import { makeNodeHandler } from "../server/Http.ts"
 import { transcriptNote } from "../server/TranscriptNote.ts"
@@ -294,6 +294,29 @@ const verifyBiscotti = async () => {
     idle
   )
 
+  const meant = ((await app.call("POST", `/sessions/${id}/capture`, { question: null })).body as Session).capture
+  await poll(app, id)
+  fake.stop()
+  await sleep(2500)
+  const stale = await app.call("POST", `/sessions/${id}/capture/import?capture=not-${meant?.id}`)
+  check(
+    "an import naming a capture that isn't the pending one changes nothing",
+    stale.status === 200 && (stale.body as Session).capture?.id === meant?.id &&
+      (stale.body as Session).capture?.stage === "recording" && (stale.body as Session).transcript.length === 2,
+    stale
+  )
+  const meantImport = await until(
+    () => app.call("POST", `/sessions/${id}/capture/import?capture=${meant?.id}`),
+    (r) => (r.body as Session).capture === null,
+    10_000
+  )
+  const landed = (meantImport.body as Session).transcript
+  check(
+    "…while naming the pending one imports it",
+    landed.length === 3 && landed.at(-1)?.captureId === meant?.id,
+    meantImport
+  )
+
   fake.setCalendarEvent("Sprint refinement")
   await app.call("POST", `/sessions/${id}/capture`, { question: null })
   const renamed = await poll(app, id)
@@ -426,6 +449,14 @@ const verifyBiscotti = async () => {
   await scripted.close()
 }
 
+const passSetup = async (page: Page) => {
+  const start = page.getByRole("button", { name: "Start refining" })
+  if (await start.isVisible()) {
+    await start.click()
+    await page.locator(".pick-heading", { hasText: "What are we refining today?" }).waitFor({ timeout: 10_000 })
+  }
+}
+
 const verifyBrowserHex = async () => {
   console.log("\nBrowser, Hex (a fake microphone and the stub hex CLI)")
   Object.assign(process.env, {
@@ -448,25 +479,299 @@ const verifyBrowserHex = async () => {
   }
 
   await page.goto(base, { waitUntil: "networkidle" })
+  await passSetup(page)
+  await page.evaluate(() => {
+    const added: Array<string> = []
+    Object.assign(window, { announced: added })
+    new MutationObserver((records) => {
+      for (const record of records) {
+        const region = (record.target instanceof Element ? record.target : record.target.parentElement)
+          ?.closest(".session > [aria-live]")
+        if (region === null || region === undefined) continue
+        if (record.type === "characterData") added.push(record.target.textContent ?? "")
+        for (const node of record.addedNodes) {
+          if (node !== region && region.contains(node)) added.push(node.textContent ?? "")
+        }
+      }
+    }).observe(document.body, { childList: true, subtree: true, characterData: true })
+  })
+  const announced = () => page.evaluate(() => (window as unknown as { announced: Array<string> }).announced)
   check(
-    "home shows neither a warning nor an engine line when hex is there",
-    (await page.locator(".pick-warning").count()) === 0 && (await page.locator(".pick-engine").count()) === 0
+    "the top bar shows no transcriber warning when hex is there",
+    !(await page.locator(".topbar-status").innerText()).includes("not ready")
   )
   await page.locator("a.pick-row", { hasText: "customer-portal" }).click()
   await page.locator("button.issue-row", { hasText: "Export the transcript" }).click()
   await seen("the session opens with the record button", "button.record-button")
   check(
-    "the empty transcript names Hex",
-    (await page.locator(".transcript-panel").innerText()).includes("as Hex transcribes it")
+    "the empty discussion card names Hex",
+    (await page.locator(".stage .fragments-empty").innerText()).includes("as Hex transcribes it")
+  )
+  check(
+    "the original issue starts open while the team talks",
+    (await page.getByRole("button", { name: "Original issue" }).getAttribute("aria-expanded")) === "true" &&
+      await page.locator(".issue-panel .panel-body").isVisible()
+  )
+  check(
+    "…and the empty decisions and transcript panels step aside",
+    (await page.locator(".decisions-panel").count()) === 0 && (await page.locator(".transcript-panel").count()) === 0
   )
   await page.getByRole("button", { name: "Record discussion" }).click()
   await seen("the browser records: stop button and waveform", ".recorder.live .waveform")
   await page.waitForTimeout(1500)
   await page.getByRole("button", { name: "Stop recording" }).click()
-  await seen("the upload is transcribed by hex into the transcript", ".timeline-text", "Stub transcript of")
-  check("…as plain text, without speaker turns", (await page.locator(".timeline-text .turn").count()) === 0)
+  await seen("the upload is transcribed by hex into the discussion card", ".stage .fragment-text", "Stub transcript of")
+  check("…as plain text, without speaker turns", (await page.locator(".stage .fragment-text .turn").count()) === 0)
+  check(
+    "…marked as just added",
+    (await page.locator(".stage .fragment.fresh .fragment-badge").innerText().catch(() => "")) === "Just added"
+  )
+  check(
+    "…and announced to screen readers",
+    (await page.locator(".session > [aria-live='polite']").innerText()).startsWith(
+      "Added to the discussion: Stub transcript of"
+    )
+  )
+  const firstSeenAt = Date.now()
   await page.waitForTimeout(700)
   await page.screenshot({ path: `${OUT}/0-hex-transcript.png` })
+
+  const fresh = page.locator(".stage .fragment.fresh")
+  const announcements = page.locator(".session > [aria-live='polite'] p")
+  const topBanner = page.locator(".session > .banner.error")
+  const recorderError = page.locator(".stage .recorder-error")
+  const recording = page.locator(".recorder.live")
+  const fragment = (text: string) => page.locator(".stage .fragment", { hasText: text })
+  const typeNote = async (text: string) => {
+    await page.getByRole("button", { name: "or type a note" }).click()
+    await page.getByRole("textbox", { name: "Type what was said…" }).fill(text)
+    await page.getByRole("button", { name: "Add", exact: true }).click()
+  }
+  const noteSaved = () =>
+    page.waitForResponse((r) => r.url().endsWith("/notes") && r.request().method() === "POST" && r.ok())
+
+  await page.waitForTimeout(Math.max(0, firstSeenAt + 4000 - Date.now()))
+  check("the badge is still there four seconds later", (await fresh.count()) === 1)
+  check(
+    "…and gone after six seconds, with nothing left to announce",
+    await fresh.first().waitFor({ state: "detached", timeout: 5000 }).then(() => true, () => false) &&
+      (await announcements.count()) === 0
+  )
+
+  let releaseUpload = () => {}
+  await page.route("**/api/sessions/*/recordings*", async (route) => {
+    await new Promise<void>((resolve) => (releaseUpload = resolve))
+    await route.continue()
+  })
+  await page.getByRole("button", { name: "Record discussion" }).click()
+  await recording.locator(".waveform").waitFor({ timeout: 10_000 })
+  await page.waitForTimeout(1000)
+  await page.getByRole("button", { name: "Stop recording" }).click()
+  await seen("a second recording waits for Hex", ".stage .recorder.transcribing")
+  await typeNote("A note typed while Hex works")
+  await seen(
+    "a note typed meanwhile shows up, just added",
+    ".stage .fragment.fresh .fragment-text",
+    "A note typed while Hex works"
+  )
+  check("…labelled as typed", (await fragment("A note typed while Hex works").innerText()).includes("Typed"))
+  check(
+    "…its badge runs out on its own while Hex still works",
+    await fresh.first().waitFor({ state: "detached", timeout: 9000 }).then(() => true, () => false) &&
+      (await page.locator(".stage .recorder.transcribing").count()) === 1
+  )
+  releaseUpload()
+  check(
+    "the pending recording lands later and still gets its own badge",
+    await until(() => fresh.count(), (n) => n === 1, 10_000) === 1 &&
+      (await fresh.first().innerText()).includes("Stub transcript of") &&
+      (await page.locator(".stage .fragment").first().locator(".fragment-badge").count()) === 1,
+    await page.locator(".stage .fragments").innerText()
+  )
+  check(
+    "…the recording isn't labelled as typed",
+    !(await fresh.first().locator(".fragment-meta").innerText()).includes("Typed")
+  )
+  check(
+    "…and only it is announced",
+    JSON.stringify(await announcements.allInnerTexts()) ===
+      JSON.stringify([`Added to the discussion: ${await fresh.first().locator(".fragment-text").innerText()}`]),
+    await announcements.allInnerTexts()
+  )
+  await page.unroute("**/api/sessions/*/recordings*")
+  await fresh.first().waitFor({ state: "detached", timeout: 9000 }).catch(() => {})
+
+  const heldGets: Array<() => void> = []
+  let holding = true
+  const sessionUrl = /\/api\/sessions\/[^/]+$/
+  await page.route(sessionUrl, async (route) => {
+    if (holding && route.request().method() === "GET") {
+      await new Promise<void>((resolve) => heldGets.push(resolve))
+    }
+    await route.continue()
+  })
+  const savedFirst = noteSaved()
+  await typeNote("First of two at once")
+  await savedFirst
+  const savedSecond = noteSaved()
+  await typeNote("Second of two at once")
+  await savedSecond
+  check("two notes are saved before the page refetches", (await fragment("of two at once").count()) === 0)
+  holding = false
+  for (const release of heldGets) release()
+  check(
+    "two additions in one refetch each get a badge",
+    await until(() => fresh.count(), (n) => n === 2, 10_000) === 2 &&
+      (await fragment("First of two at once").locator(".fragment-badge").count()) === 1 &&
+      (await fragment("Second of two at once").locator(".fragment-badge").count()) === 1,
+    await page.locator(".stage .fragments").innerText()
+  )
+  check(
+    "…and both are announced, nothing older",
+    JSON.stringify((await announcements.allInnerTexts()).map((t) => t.replace("Added to the discussion: ", ""))) ===
+      JSON.stringify(["First of two at once", "Second of two at once"]),
+    await announcements.allInnerTexts()
+  )
+  await page.unroute(sessionUrl)
+  const region = page.locator(".session > [aria-live='polite']")
+  check(
+    "the announcements region reads additions only, one at a time",
+    (await region.getAttribute("aria-atomic")) === "false" &&
+      (await region.getAttribute("aria-relevant")) === "additions" &&
+      (await region.getAttribute("role")) === null
+  )
+  const log = await announced()
+  check(
+    "…and each of the two notes is announced exactly once",
+    ["First of two at once", "Second of two at once"].every((text) =>
+      log.filter((entry) => entry.includes(text)).length === 1
+    ) && log.filter((entry) => entry.includes("Stub transcript of")).length === 2,
+    log
+  )
+
+  const back = page.locator("a.back")
+  await back.click()
+  await page.locator("button.issue-row").first().waitFor({ timeout: 10_000 })
+  await page.waitForTimeout(1500)
+  await page.goBack()
+  await page.locator(".stage .fragment").first().waitFor({ timeout: 10_000 })
+  check(
+    "Back within six seconds keeps the badges that have time left",
+    (await fragment("First of two at once").locator(".fragment-badge").count()) === 1 &&
+      (await fragment("Second of two at once").locator(".fragment-badge").count()) === 1,
+    await page.locator(".stage .fragments").innerText()
+  )
+  check(
+    "…without announcing them again",
+    (await announcements.count()) === 0 && (await announced()).length === log.length,
+    await announced()
+  )
+  check(
+    "…and only for the time they have left",
+    await fresh.first().waitFor({ state: "detached", timeout: 6000 }).then(() => true, () => false)
+  )
+
+  const savedLeaving = noteSaved()
+  await typeNote("A note left behind")
+  await savedLeaving
+  await seen("a note added just before leaving is just added", ".stage .fragment.fresh", "A note left behind")
+  await back.click()
+  await page.locator("button.issue-row").first().waitFor({ timeout: 10_000 })
+  await page.waitForTimeout(7000)
+  await page.goBack()
+  await fragment("A note left behind").waitFor({ timeout: 10_000 })
+  let badgeAfterBack = 0
+  for (let i = 0; i < 10; i++) {
+    badgeAfterBack += await fresh.count() + await announcements.count()
+    await page.waitForTimeout(100)
+  }
+  check("Back after the six seconds ran out shows no badge, not even briefly", badgeAfterBack === 0)
+
+  const long = Array.from({ length: 12 }, (_, i) => `Sentence ${i + 1} of a long remark about the export.`).join(" ")
+  const savedLong = noteSaved()
+  await typeNote(long)
+  await savedLong
+  const showAll = page.getByRole("button", { name: /^Show all/ })
+  await showAll.waitFor({ timeout: 10_000 })
+  await showAll.focus()
+  await page.keyboard.press("Space")
+  await page.waitForTimeout(500)
+  check(
+    "Space on “Show all” expands the list instead of recording",
+    (await page.locator(".fragments-more").getAttribute("aria-expanded")) === "true" &&
+      (await recording.count()) === 0
+  )
+  const showMore = page.getByRole("button", { name: "Show more" }).first()
+  await showMore.waitFor({ timeout: 10_000 })
+  await showMore.focus()
+  await page.keyboard.press("Space")
+  await page.waitForTimeout(500)
+  check(
+    "Space on “Show more” shows the whole fragment instead of recording",
+    (await page.getByRole("button", { name: "Show less" }).count()) === 1 &&
+      (await fragment("Sentence 12 of a long remark").count()) === 1 && (await recording.count()) === 0
+  )
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+  await page.keyboard.press("Space")
+  check(
+    "with nothing focused, Space still records",
+    await recording.waitFor({ timeout: 10_000 }).then(() => true, () => false)
+  )
+  await page.getByRole("button", { name: "Discard" }).click()
+  await fresh.first().waitFor({ state: "detached", timeout: 9000 }).catch(() => {})
+
+  await page.route(
+    "**/api/sessions/*/recordings*",
+    (route) =>
+      route.fulfill({ status: 422, contentType: "application/json", body: JSON.stringify({ _tag: "NoSpeech" }) })
+  )
+  await page.getByRole("button", { name: "Record discussion" }).click()
+  await recording.locator(".waveform").waitFor({ timeout: 10_000 })
+  await page.waitForTimeout(800)
+  await page.getByRole("button", { name: "Stop recording" }).click()
+  await seen("a discussion recording that heard nothing says so", ".stage .recorder-error", "No speech")
+  check(
+    "…right under the record button, not in the top banner",
+    (await topBanner.count()) === 0 &&
+      await page.locator(".stage .recorder + .recorder-error").isVisible()
+  )
+  check("…and arms no badge", (await fresh.count()) === 0)
+  await page.unroute("**/api/sessions/*/recordings*")
+  await recorderError.getByRole("button", { name: "Dismiss" }).click()
+
+  await page.route("**/api/sessions/*/grill", (route) => route.abort())
+  await page.getByRole("button", { name: "Grill us" }).click()
+  await seen("a first grill that fails says so in the top banner", ".session > .banner.error")
+  check(
+    "…and the decisions and transcript panels stay",
+    (await page.locator(".decisions-panel").count()) === 1 &&
+      ((await page.locator(".transcript-panel").textContent()) ?? "").includes("A note typed while Hex works")
+  )
+  await page.unroute("**/api/sessions/*/grill")
+  await topBanner.getByRole("button", { name: "Dismiss" }).click()
+  await page.getByRole("button", { name: "Grill us" }).click()
+  check(
+    "once the grill has started, the transcript panel is back with what was said",
+    ((await page.locator(".transcript-panel").textContent()) ?? "").includes("A note typed while Hex works") &&
+      (await page.locator(".decisions-panel").count()) === 1
+  )
+  await seen("the scripted Claude asks its questions", ".question.current", undefined)
+  check(
+    "…and the panels are still there with questions",
+    ((await page.locator(".transcript-panel").textContent()) ?? "").includes("Second of two at once")
+  )
+
+  await page.route("**/api/sessions/*/notes", (route) => route.abort())
+  await page.locator(".question.current").getByRole("button", { name: "Type instead" }).click()
+  await page.getByRole("textbox", { name: "Type the answer…" }).fill("An answer that won't arrive")
+  await page.getByRole("button", { name: "Add", exact: true }).click()
+  await seen("an answer that fails to save says so", ".banner.error", "Can't reach")
+  check(
+    "…in the top banner, not under the discussion's record button",
+    await topBanner.isVisible() && (await recorderError.count()) === 0
+  )
+  await page.unroute("**/api/sessions/*/notes")
+  await page.screenshot({ path: `${OUT}/0b-hex-answer-error.png` })
 
   await browser.close()
   await vite.close()
@@ -497,23 +802,28 @@ const verifyBrowserBiscotti = async () => {
     const ok = await locator.first().waitFor({ timeout }).then(() => true, () => false)
     check(name, ok)
   }
+  const fresh = page.locator(".stage .fragment.fresh")
 
   await page.goto(base, { waitUntil: "networkidle" })
-  await seen("home warns when Biscotti's MCP server is off", ".pick-warning", "Biscotti isn't answering")
+  await passSetup(page)
+  await seen("the top bar warns when Biscotti's MCP server is off", ".topbar-status", "Biscotti not ready")
+  await page.goto(`${base}/setup`, { waitUntil: "networkidle" })
+  await seen("the setup page says how to switch Biscotti on", ".setup-row", "Settings → General → MCP")
   await shot("1-home-biscotti-unavailable")
 
   fake = await startFakeBiscotti({ port, transcribeSeconds: 3 })
+  await page.getByRole("button", { name: "Check again" }).click()
+  await seen("the setup page says it records with Biscotti", ".setup-row", "speaker names")
   await page.goto(base, { waitUntil: "networkidle" })
-  await seen("home says it records with Biscotti", ".pick-engine", "Biscotti")
-  check("…without the warning", (await page.locator(".pick-warning").count()) === 0)
+  await seen("…and the top bar is calm", ".topbar-status", "Ready")
   await shot("2-home-biscotti")
 
   await page.locator("a.pick-row", { hasText: "customer-portal" }).click()
   await page.locator("button.issue-row", { hasText: "Export the transcript" }).click()
   await seen("the session opens with the record button", "button.record-button")
   check(
-    "…and the empty transcript names Biscotti",
-    (await page.locator(".transcript-panel").innerText()).includes("as Biscotti transcribes it")
+    "…and the empty discussion card names Biscotti",
+    (await page.locator(".stage .fragments-empty").innerText()).includes("as Biscotti transcribes it")
   )
   await shot("3-session-idle")
 
@@ -534,13 +844,60 @@ const verifyBrowserBiscotti = async () => {
     "Biscotti is transcribing"
   )
   await shot("5-biscotti-transcribing")
-  await seen("the transcript arrives by itself, with speaker names", ".timeline-text .speaker", "Speaker 1")
-  check("…four turns, three speakers", (await page.locator(".timeline-text .turn").count()) === 4)
+  await seen(
+    "the transcript arrives by itself in the discussion card, with speaker names",
+    ".stage .fragment-text .speaker",
+    "Speaker 1"
+  )
+  check("…four turns, three speakers", (await page.locator(".stage .fragment-text .turn").count()) === 4)
+  check(
+    "…named Sanne, Speaker 1 and Daan",
+    JSON.stringify([...new Set(await page.locator(".stage .fragment-text .speaker").allInnerTexts())]) ===
+      JSON.stringify(["Sanne", "Speaker 1", "Daan"]),
+    await page.locator(".stage .fragment-text .speaker").allInnerTexts()
+  )
+  check(
+    "…marked as just added, and not labelled as typed",
+    (await page.locator(".stage .fragment.fresh").count()) === 1 &&
+      !(await page.locator(".stage .fragment-meta").innerText()).includes("Typed")
+  )
   check("…and the record button is back", (await page.getByRole("button", { name: "Record discussion" }).count()) === 1)
   await shot("6-transcript-imported")
 
+  await page.getByRole("button", { name: "Record discussion" }).click()
+  await seen("a second discussion recording starts", ".recorder.capture.recording", "Recording in Biscotti")
+  await page.reload({ waitUntil: "networkidle" })
+  await seen("…and is still shown after a reload", ".recorder.capture", "Biscotti")
+  fake.stop()
+  check(
+    "a capture started before the reload is marked just added when it lands",
+    await until(() => page.locator(".stage .fragment").count(), (n) => n === 2, 15_000) === 2 &&
+      (await page.locator(".stage .fragment").first().locator(".fragment-badge").count()) === 1 &&
+      (await page.locator(".stage .fragment.fresh").count()) === 1
+  )
+
+  await fresh.first().waitFor({ state: "detached", timeout: 9000 }).catch(() => {})
+  await page.getByRole("button", { name: "Record discussion" }).click()
+  await seen("a discussion recording can run while Claude is asked", ".recorder.capture.recording")
   await page.getByRole("button", { name: "Grill us" }).click()
   await seen("the scripted Claude asks its questions", ".question.current", undefined, 20_000)
+  check(
+    "…and the discussion card steps aside for the question",
+    !(await page.locator(".stage-column > .stage").isVisible())
+  )
+  fake.stop()
+  const tree = await until(
+    () => page.locator("body").ariaSnapshot(),
+    (snapshot) => snapshot.includes("Added to the discussion: Sanne"),
+    15_000
+  )
+  check(
+    "a discussion import that lands while a question is current is announced",
+    tree.includes("Added to the discussion: Sanne") &&
+      (await page.locator(".stage-column > .stage [aria-live]").count()) === 0 &&
+      (await page.locator(".session > [aria-live='polite'] p").count()) === 1,
+    tree
+  )
   await page.keyboard.press("Space")
   await seen("the space bar starts Biscotti for the current question", ".question.current .recorder.capture.recording")
   await shot("7-answer-recording")

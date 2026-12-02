@@ -10,6 +10,7 @@ import { loginFor } from "./CliLogin.ts"
 import { DemoMode } from "./Demo.ts"
 import { ApiRoutes } from "./Http.ts"
 import { ProviderConfig, resolveProvider } from "./IssueTracker.ts"
+import { Launch, type LaunchInfo } from "./Launch.ts"
 import { type CheckoutProject, type Detected, detectProject } from "./ProjectFromCheckout.ts"
 
 const PackageJson = Schema.fromJsonString(Schema.Struct({ version: Schema.String }))
@@ -68,13 +69,14 @@ const main = Effect.gen(function*() {
         ConfigProvider.orElse(envThenFile),
         ConfigProvider.orElse(ConfigProvider.fromUnknown({
           DATA_DIR: demo ? path.join(dataDir, "demo") : dataDir,
-          REPOS_DIR: path.join(dataDir, "repos"),
-          ...Option.match(project, {
-            onNone: () => ({}),
-            onSome: ({ host, provider }) => ({ ISSUE_TRACKER: provider, PROJECT_HOST: host })
-          })
+          REPOS_DIR: path.join(dataDir, "repos")
         }))
       )
+      const launch: LaunchInfo = {
+        checkout: Option.getOrNull(project),
+        ignoredCheckout: detected._tag === "Ignored" ? { project: detected.project, reason: detected.reason } : null,
+        settingsFile: configFile
+      }
       const port = Option.getOrUndefined(flags.port) ??
         (yield* Config.Port("PORT").pipe(Config.withDefault(5180)).parse(flagsThenEnvThenFile))
       const host = Option.getOrUndefined(flags.host) ??
@@ -84,7 +86,10 @@ const main = Effect.gen(function*() {
         : yield* Effect.gen(function*() {
           const provider = yield* resolveProvider
           return { provider, signedIn: (yield* loginFor(provider)).configured }
-        }).pipe(Effect.provideService(ConfigProvider.ConfigProvider, flagsThenEnvThenFile))
+        }).pipe(
+          Effect.provideService(ConfigProvider.ConfigProvider, flagsThenEnvThenFile),
+          Effect.provideService(Launch, launch)
+        )
 
       const Static = Layer.mergeAll(
         HttpStaticServer.layer({
@@ -137,7 +142,8 @@ const main = Effect.gen(function*() {
         AnnounceOnceListening
       ).pipe(
         Layer.provide(NodeHttpServer.layer(createServer, { port, host })),
-        Layer.provide(ConfigProvider.layer(flagsThenEnvThenFile))
+        Layer.provide(ConfigProvider.layer(flagsThenEnvThenFile)),
+        Layer.provide(Layer.succeed(Launch, launch))
       )
 
       return yield* Layer.launch(App).pipe(

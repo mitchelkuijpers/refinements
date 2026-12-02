@@ -1,5 +1,11 @@
-import { type Options, query, type SDKMessage } from "@anthropic-ai/claude-agent-sdk"
-import { Config, Context, Effect, Layer, Path, Schema, Stream } from "effect"
+import {
+  type AccountInfo,
+  type Options,
+  query,
+  type SDKMessage,
+  type SDKUserMessage
+} from "@anthropic-ai/claude-agent-sdk"
+import { Config, Context, Effect, Layer, Option, Path, Ref, Schema, Semaphore, Stream } from "effect"
 import { ClaudeError } from "../src/domain/Api.ts"
 import { Triage } from "../src/domain/Project.ts"
 import { type Provider, providerName } from "../src/domain/Provider.ts"
@@ -51,7 +57,14 @@ export interface AgentRun<A> {
   readonly agentSessionId: string | undefined
 }
 
+export interface ClaudeStatus {
+  readonly ready: boolean
+  readonly detail: string
+}
+
 export class Claude extends Context.Service<Claude, {
+  readonly status: Effect.Effect<ClaudeStatus>
+  readonly lastKnownReady: Effect.Effect<boolean>
   readonly grill: (session: StoredSession, onActivity: OnActivity) => Effect.Effect<AgentRun<GrillOutput>, ClaudeError>
   readonly draft: (session: StoredSession, onActivity: OnActivity) => Effect.Effect<AgentRun<Draft>, ClaudeError>
   readonly triage: (inputs: ReadonlyArray<TriageInput>, language: Language) => Effect.Effect<Triage, ClaudeError>
@@ -387,11 +400,148 @@ const TRIAGE_SCHEMA = {
   }
 } as const
 
+const apiProviderNames: Record<string, string> = {
+  bedrock: "Amazon Bedrock",
+  vertex: "Google Vertex AI",
+  foundry: "Microsoft Foundry",
+  anthropicAws: "Claude on AWS",
+  anthropicGoogleCloud: "Claude on Google Cloud",
+  gateway: "a gateway"
+}
+
+const isSet = (value: string | undefined) => value !== undefined && value !== "" && value !== "none"
+
+interface Credentials {
+  readonly status: ClaudeStatus
+  readonly env: NodeJS.ProcessEnv
+  readonly throughApiKey: boolean
+}
+
+interface Probe {
+  readonly answered: boolean
+  readonly status: ClaudeStatus
+}
+
+export const statusOf = (account: AccountInfo): ClaudeStatus => {
+  const provider = account.apiProvider
+  if (provider !== undefined && provider !== "firstParty") {
+    return { ready: true, detail: `Uses ${apiProviderNames[provider] ?? provider}.` }
+  }
+  if (isSet(account.email)) {
+    return isSet(account.subscriptionType)
+      ? { ready: true, detail: `Uses your Claude subscription (${account.subscriptionType}), as ${account.email}.` }
+      : {
+        ready: true,
+        detail: `Signed in to Claude as ${account.email}${
+          isSet(account.organization) ? ` (${account.organization})` : ""
+        }.`
+      }
+  }
+  if (isSet(account.apiKeySource)) return { ready: true, detail: `Uses the API key from ${account.apiKeySource}.` }
+  if (isSet(account.tokenSource)) return { ready: true, detail: `Signed in to Claude through ${account.tokenSource}.` }
+  return {
+    ready: false,
+    detail: "No Claude login found."
+  }
+}
+
+const neverPrompt: AsyncIterable<SDKUserMessage> = {
+  [Symbol.asyncIterator]: () => ({ next: () => new Promise<IteratorResult<SDKUserMessage>>(() => {}) })
+}
+
 const layerLive = Layer.effect(
   Claude,
   Effect.gen(function*() {
     const path = yield* Path.Path
     const model = yield* Config.String("CLAUDE_MODEL").pipe(Config.withDefault("claude-opus-5-5"))
+    const fromSettings = yield* Config.all({
+      ANTHROPIC_API_KEY: Config.String("ANTHROPIC_API_KEY").pipe(Config.option),
+      CLAUDE_CONFIG_DIR: Config.String("CLAUDE_CONFIG_DIR").pipe(Config.option)
+    })
+    const settingsEnv = Object.fromEntries(
+      Object.entries(fromSettings).flatMap(([name, value]) =>
+        Option.isSome(value) && value.value.trim() !== "" ? [[name, value.value]] : []
+      )
+    )
+    const { ANTHROPIC_API_KEY: apiKey, ...withoutApiKey }: NodeJS.ProcessEnv = { ...process.env, ...settingsEnv }
+    const withApiKey = apiKey === undefined || apiKey.trim() === ""
+      ? Option.none<NodeJS.ProcessEnv>()
+      : Option.some<NodeJS.ProcessEnv>({ ...withoutApiKey, ANTHROPIC_API_KEY: apiKey })
+
+    const hideApiKey = (text: string) =>
+      apiKey === undefined || apiKey.trim() === "" ? text : text.replaceAll(apiKey, "(the API key)")
+
+    const account = (env: NodeJS.ProcessEnv) =>
+      Effect.gen(function*() {
+        const abort = new AbortController()
+        yield* Effect.addFinalizer(() => Effect.sync(() => abort.abort()))
+        const session = yield* Effect.try(() =>
+          query({
+            prompt: neverPrompt,
+            options: {
+              env,
+              tools: [],
+              settingSources: [],
+              permissionMode: "dontAsk",
+              persistSession: false,
+              abortController: abort
+            }
+          })
+        )
+        yield* Effect.addFinalizer(() => Effect.ignore(Effect.try(() => session.close())))
+        const info = yield* Effect.tryPromise(() => session.accountInfo())
+        return { answered: true, status: statusOf(info) } satisfies Probe
+      }).pipe(
+        Effect.scoped,
+        Effect.timeoutOrElse({
+          duration: "30 seconds",
+          orElse: () =>
+            Effect.succeed<Probe>({
+              answered: false,
+              status: { ready: false, detail: "Claude didn't answer within 30 seconds." }
+            })
+        }),
+        Effect.catch((error) =>
+          Effect.succeed<Probe>({
+            answered: false,
+            status: {
+              ready: false,
+              detail: `Couldn't start Claude: ${
+                hideApiKey(error.cause instanceof Error ? error.cause.message : String(error.cause))
+              }`
+            }
+          })
+        )
+      )
+
+    const loginBeforeApiKey = (lastThroughApiKey: Option.Option<Credentials>) =>
+      Effect.gen(function*() {
+        const login = yield* account(withoutApiKey)
+        const throughLogin = (status: ClaudeStatus): Credentials => ({
+          status,
+          env: withoutApiKey,
+          throughApiKey: false
+        })
+        if (Option.isNone(withApiKey) || !login.answered) return throughLogin(login.status)
+        if (login.status.ready) {
+          return throughLogin({ ready: true, detail: `${login.status.detail} ANTHROPIC_API_KEY is set but not used.` })
+        }
+        if (Option.isSome(lastThroughApiKey)) return lastThroughApiKey.value
+        const keyed = yield* account(withApiKey.value)
+        return { status: keyed.status, env: withApiKey.value, throughApiKey: true } satisfies Credentials
+      })
+
+    const known = yield* Ref.make(Option.none<Credentials>())
+    const oneProbeAtATime = yield* Semaphore.make(1)
+    const credentials = Effect.gen(function*() {
+      const ready = Option.filter(yield* Ref.get(known), (last) => last.status.ready)
+      if (Option.isSome(ready) && !ready.value.throughApiKey) return ready.value
+      const fresh = yield* loginBeforeApiKey(ready)
+      yield* Ref.set(known, Option.some(fresh))
+      return fresh
+    }).pipe(oneProbeAtATime.withPermits(1))
+    const status = Effect.map(credentials, (last) => last.status)
+    yield* Effect.forkScoped(status)
 
     const run = <A>(
       prompt: string,
@@ -402,11 +552,15 @@ const layerLive = Layer.effect(
       Effect.gen(function*() {
         const abort = new AbortController()
         yield* Effect.addFinalizer(() => Effect.sync(() => abort.abort()))
+        const env = Option.isNone(withApiKey) ? withoutApiKey : (yield* credentials).env
         let agentSessionId: string | undefined
-        const result = yield* Stream.fromAsyncIterable(
-          query({ prompt, options: { ...options, model, abortController: abort } }),
-          (cause) => new ClaudeError({ message: cause instanceof Error ? cause.message : String(cause) })
-        ).pipe(
+        const stopped = (cause: unknown) =>
+          new ClaudeError({ message: hideApiKey(cause instanceof Error ? cause.message : String(cause)) })
+        const messages = yield* Effect.try({
+          try: () => query({ prompt, options: { ...options, env, model, abortController: abort } }),
+          catch: stopped
+        })
+        const result = yield* Stream.fromAsyncIterable(messages, stopped).pipe(
           Stream.tap((message) => {
             if ("session_id" in message && typeof message.session_id === "string") agentSessionId = message.session_id
             return onMessage(message)
@@ -486,6 +640,8 @@ const layerLive = Layer.effect(
     }
 
     return Claude.of({
+      status,
+      lastKnownReady: Effect.map(Ref.get(known), (last) => Option.isNone(last) || last.value.status.ready),
       grill: (session, onActivity) =>
         resumeOrStartFresh(session, firstPrompt(session), nextPrompt(session), GRILL_SCHEMA, GrillOutput, onActivity)
           .pipe(

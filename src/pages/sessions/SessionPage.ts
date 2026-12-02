@@ -1,4 +1,4 @@
-import { type Capture, recordsByItself, transcriberName, turnsOf } from "#domain/Capture"
+import { type Capture, recordsByItself, transcriberName, type Turn, turnsOf } from "#domain/Capture"
 import { providerName } from "#domain/Provider"
 import {
   ApiError,
@@ -24,9 +24,9 @@ import { GetConfig } from "#queries/GetConfig"
 import { GetSession } from "#queries/GetSession"
 import { Api } from "#services/Api"
 import { Recorder, RecorderError } from "#services/Recorder"
-import { Command, Component, Head, Subscription, UiSchema } from "@effect/ui"
+import { Command, Component, Head, Mount, Subscription, UiSchema } from "@effect/ui"
 import { Html, HtmlSubscription } from "@effect/ui/html"
-import { Effect, Layer, Schema, Stream } from "effect"
+import { Effect, Layer, Queue, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import {
   duration,
@@ -45,6 +45,9 @@ const DISCUSSION = "discussion"
 const questionIdOf = (target: string) => (target === DISCUSSION ? null : target)
 
 const BARS = 48
+const SHOWN_FRAGMENTS = 3
+const PREVIEW_CHARS = 280
+const FRESH_MS = 6000
 
 export const ApiAction = UiSchema.TaggedEnum({
   Grill: {},
@@ -53,7 +56,7 @@ export const ApiAction = UiSchema.TaggedEnum({
   Skip: { questionId: Schema.String },
   ChangeLanguage: { language: Language },
   Publish: {},
-  CancelCapture: {},
+  CancelCapture: { questionId: Schema.NullOr(Schema.String) },
   AddNote: { text: Schema.String, questionId: Schema.NullOr(Schema.String) },
   UpdateDecision: { decisionId: Schema.String, text: Schema.String, status: DecisionStatus }
 })
@@ -62,17 +65,17 @@ export type ApiAction = typeof ApiAction.Type
 export const SessionPageMessage = UiSchema.TaggedEnum({
   ClickedRecord: { target: Schema.String },
   SucceededStartRecording: {},
-  FailedStartRecording: { message: Schema.String },
+  FailedStartRecording: { message: Schema.String, target: Schema.String },
   MeasuredLevel: { level: Schema.Finite, elapsedMs: Schema.Finite },
   ClickedStopRecording: {},
   ClickedCancelRecording: {},
-  SucceededTranscribe: {},
-  FailedTranscribe: { message: Schema.String },
-  SucceededStartCapture: {},
-  FailedStartCapture: { message: Schema.String },
+  SucceededTranscribe: { added: Schema.NullOr(Schema.String) },
+  FailedTranscribe: { message: Schema.String, target: Schema.String },
+  SucceededStartCapture: { captureId: Schema.NullOr(Schema.String) },
+  FailedStartCapture: { message: Schema.String, target: Schema.String },
   TickedCapture: { now: Schema.Finite },
   CheckedCapture: {},
-  FailedCapture: { message: Schema.String },
+  FailedCapture: { message: Schema.String, target: Schema.String, captureId: Schema.String },
   ClickedCancelCapture: {},
   ClickedType: { target: Schema.String },
   UpdatedNote: { text: Schema.String },
@@ -91,8 +94,8 @@ export const SessionPageMessage = UiSchema.TaggedEnum({
   ClickedConfirmPublish: {},
   ClickedCancelPublish: {},
   ToggledIssue: { open: Schema.Boolean },
-  SucceededRunAction: { action: Schema.String },
-  FailedRunAction: { message: Schema.String },
+  SucceededRunAction: { action: Schema.String, added: Schema.NullOr(Schema.String) },
+  FailedRunAction: { message: Schema.String, target: Schema.NullOr(Schema.String) },
   ClickedDismissError: {},
   PressedSpace: {},
   ToggledExplanation: {},
@@ -100,19 +103,36 @@ export const SessionPageMessage = UiSchema.TaggedEnum({
   ClickedEditDecision: { decisionId: Schema.String, text: Schema.String },
   UpdatedDecisionText: { text: Schema.String },
   SubmittedDecision: {},
-  ClickedCancelDecision: {}
+  ClickedCancelDecision: {},
+  ToggledFragment: { segmentId: Schema.String },
+  ToggledAllFragments: {},
+  TimedFresh: { segmentId: Schema.String, until: Schema.Finite },
+  ExpiredFresh: { segmentId: Schema.String },
+  ReceivedSession: {
+    captureId: Schema.NullOr(Schema.String),
+    captured: Schema.Array(Schema.Struct({ segmentId: Schema.String, captureId: Schema.String }))
+  }
 })
 
+const addedDiscussion = (session: Session) => {
+  const last = session.transcript.at(-1)
+  return last?.kind === "discussion" ? last.id : null
+}
+
+const targetOf = (questionId: string | null) => questionId ?? DISCUSSION
+
 export class StartRecording extends Command.Service<StartRecording>()("session/StartRecording", {
+  args: { target: Schema.String },
   success: SessionPageMessage
 }) {
   static readonly layer = this.toLayer(Effect.gen(function*() {
     const recorder = yield* Recorder
-    return () =>
+    return ({ target }) =>
       recorder.start.pipe(
         Effect.match({
           onSuccess: () => SessionPageMessage.SucceededStartRecording(),
-          onFailure: (error: RecorderError) => SessionPageMessage.FailedStartRecording({ message: error.message })
+          onFailure: (error: RecorderError) =>
+            SessionPageMessage.FailedStartRecording({ message: error.message, target })
         })
       )
   }))
@@ -130,9 +150,10 @@ export class StopAndTranscribe extends Command.Service<StopAndTranscribe>()("ses
       recorder.stop.pipe(
         Effect.flatMap(({ audio, durationMs }) => api.uploadRecording(id, audio, durationMs, questionId)),
         Effect.match({
-          onSuccess: () => SessionPageMessage.SucceededTranscribe(),
+          onSuccess: (session) =>
+            SessionPageMessage.SucceededTranscribe({ added: questionId === null ? addedDiscussion(session) : null }),
           onFailure: (error: ApiError | RecorderError) =>
-            SessionPageMessage.FailedTranscribe({ message: error.message })
+            SessionPageMessage.FailedTranscribe({ message: error.message, target: targetOf(questionId) })
         })
       )
   }))
@@ -155,25 +176,30 @@ export class StartCapture extends Command.Service<StartCapture>()("session/Start
     return ({ id, questionId }) =>
       api.startCapture(id, questionId).pipe(
         Effect.match({
-          onSuccess: () => SessionPageMessage.SucceededStartCapture(),
-          onFailure: (error: ApiError) => SessionPageMessage.FailedStartCapture({ message: error.message })
+          onSuccess: (session) =>
+            SessionPageMessage.SucceededStartCapture({
+              captureId: session.capture && session.capture.questionId === null ? session.capture.id : null
+            }),
+          onFailure: (error: ApiError) =>
+            SessionPageMessage.FailedStartCapture({ message: error.message, target: targetOf(questionId) })
         })
       )
   }))
 }
 
 export class ImportCapture extends Command.Service<ImportCapture>()("session/ImportCapture", {
-  args: { id: Schema.String },
+  args: { id: Schema.String, captureId: Schema.String, questionId: Schema.NullOr(Schema.String) },
   success: SessionPageMessage,
   invalidates: () => [SessionsTag]
 }) {
   static readonly layer = this.toLayer(Effect.gen(function*() {
     const api = yield* Api
-    return ({ id }) =>
-      api.importCapture(id).pipe(
+    return ({ captureId, id, questionId }) =>
+      api.importCapture(id, captureId).pipe(
         Effect.match({
           onSuccess: () => SessionPageMessage.CheckedCapture(),
-          onFailure: (error: ApiError) => SessionPageMessage.FailedCapture({ message: error.message })
+          onFailure: (error: ApiError) =>
+            SessionPageMessage.FailedCapture({ message: error.message, target: targetOf(questionId), captureId })
         })
       )
   }))
@@ -211,8 +237,16 @@ export class RunAction extends Command.Service<RunAction>()("session/RunAction",
     return ({ action, id }) =>
       perform(id, action).pipe(
         Effect.match({
-          onSuccess: () => SessionPageMessage.SucceededRunAction({ action: action._tag }),
-          onFailure: (error) => SessionPageMessage.FailedRunAction({ message: error.message })
+          onSuccess: (session) =>
+            SessionPageMessage.SucceededRunAction({
+              action: action._tag,
+              added: action._tag === "AddNote" && action.questionId === null ? addedDiscussion(session) : null
+            }),
+          onFailure: (error) =>
+            SessionPageMessage.FailedRunAction({
+              message: error.message,
+              target: action._tag === "AddNote" || action._tag === "CancelCapture" ? targetOf(action.questionId) : null
+            })
         })
       )
   }))
@@ -231,10 +265,24 @@ const SessionPageModel = Schema.Struct({
   note: Schema.String,
   editing: Schema.NullOr(Draft),
   confirmPublish: Schema.Boolean,
-  issueOpen: Schema.Boolean,
+  issueOpen: Schema.NullOr(Schema.Boolean),
   explanationClosed: Schema.NullOr(Schema.String),
   editingDecision: Schema.NullOr(Schema.Struct({ id: Schema.String, text: Schema.String })),
-  error: Schema.NullOr(Schema.String)
+  fresh: Schema.Array(Schema.Struct({
+    segmentId: Schema.String,
+    until: Schema.NullOr(Schema.Finite),
+    phase: Schema.Literals(["new", "restored", "resumed"])
+  })),
+  ownCaptures: Schema.Array(Schema.String),
+  sawSession: Schema.Boolean,
+  grillStarted: Schema.Boolean,
+  expandedFragments: Schema.Array(Schema.String),
+  allFragments: Schema.Boolean,
+  error: Schema.NullOr(Schema.Struct({
+    message: Schema.String,
+    target: Schema.NullOr(Schema.String),
+    captureId: Schema.NullOr(Schema.String)
+  }))
 })
 type Model = typeof SessionPageModel.Type
 
@@ -244,9 +292,27 @@ const SessionPageDef = Html.component({
   model: SessionPageModel,
   message: SessionPageMessage,
   queries: {
-    session: { query: GetSession, args: ({ props }) => ({ id: props.id }) },
+    session: {
+      query: GetSession,
+      args: ({ props }) => ({ id: props.id }),
+      onChange: (result) =>
+        AsyncResult.isSuccess(result)
+          ? SessionPageMessage.ReceivedSession({
+            captureId: result.value.capture && result.value.capture.questionId === null
+              ? result.value.capture.id
+              : null,
+            captured: discussionOf(result.value).flatMap((s) =>
+              s.captureId === undefined ? [] : [{ segmentId: s.id, captureId: s.captureId }]
+            )
+          })
+          : undefined
+    },
     config: { query: GetConfig, args: () => ({}) }
-  }
+  },
+  restore: (model) => ({
+    ...model,
+    fresh: model.fresh.map((m) => ({ ...m, phase: "restored" as const }))
+  })
 })
 
 const CHECK_EVERY_MS = 2000
@@ -265,6 +331,45 @@ const engineOf = ($: { readonly queries: { readonly config: AsyncResult.AsyncRes
     ? "hex"
     : null
 
+const discussionOf = (session: Session) => session.transcript.filter((s) => s.kind === "discussion")
+
+type Mark = Model["fresh"][number]
+
+const marked = (marks: ReadonlyArray<Mark>, segmentId: string): ReadonlyArray<Mark> =>
+  marks.some((m) => m.segmentId === segmentId) ? marks : [...marks, { segmentId, until: null, phase: "new" }]
+
+const markedOf = (model: Model, session: Session) =>
+  discussionOf(session).flatMap((segment) => {
+    const mark = model.fresh.find((m) => m.segmentId === segment.id)
+    return mark === undefined ? [] : [{ segment, mark }]
+  })
+
+const freshIdsOf = (model: Model, session: Session) =>
+  markedOf(model, session).filter(({ mark }) => mark.phase !== "restored").map(({ segment }) => segment.id)
+
+const announcedOf = (model: Model, session: Session) =>
+  markedOf(model, session).filter(({ mark }) => mark.phase === "new").map(({ segment }) => segment)
+
+const grillEverStarted = (model: Model, session: Session) =>
+  model.grillStarted || session.questions.length > 0 || session.agent.status === "grilling" ||
+  session.agent.status === "failed" || session.draft !== null
+
+const stageShown = (model: Model, session: Session) =>
+  currentQuestion(session) === undefined && !(session.publishedAt !== null && model.editing === null)
+
+const errorOf = (model: Model, session: Session) => {
+  const error = model.error
+  if (error === null) return null
+  const imported = error.captureId !== null && session.transcript.some((s) => s.captureId === error.captureId)
+  return imported ? null : error
+}
+
+const failed = (message: string, target: string | null, captureId: string | null = null) => ({
+  error: { message, target, captureId }
+})
+
+const issueOpenOf = (model: Model, session: Session) => model.issueOpen ?? session.questions.length === 0
+
 const startRecording = (target: string) =>
   SessionPageDef.update(($) =>
     $.model.recording !== null || $.model.transcribing !== null
@@ -275,7 +380,7 @@ const startRecording = (target: string) =>
         elapsedMs: 0,
         error: null,
         composing: null
-      }).run(StartRecording.make())
+      }).run(StartRecording.make({ target }))
   )
 
 const startCapture = (target: string) =>
@@ -317,7 +422,23 @@ const SessionView = SessionPageDef.fragment((h, model: Model, session: Session) 
   const rounds = [...new Set(session.questions.map((q) => q.round))].sort((a, b) => b - a)
   const busy = isBusy(session.agent)
   const current = currentQuestion(session)
-  return h.div.class("session").children(
+  const discussing = !grillEverStarted(model, session)
+  const error = errorOf(model, session)
+  const inlineError = error?.target === DISCUSSION && stageShown(model, session)
+  return h.div.class("session").onMount(
+    ListenForSpaceBar({
+      enabled: model.composing === null && model.editing === null && model.editingDecision === null
+    }).pipe(Mount.map(() => SessionPageMessage.PressedSpace()))
+  ).children(
+    h.div.class("visually-hidden").attrs({
+      "aria-live": "polite",
+      "aria-relevant": "additions",
+      "aria-atomic": "false"
+    }).children(
+      announcedOf(model, session).map((segment) =>
+        h.p.key(segment.id).children(`Added to the discussion: ${segment.text.slice(0, 120)}`)
+      )
+    ),
     h.header.class("session-header").children(
       h.div.class("session-heading").children(
         h.a.class("back").attr("href", AppRoute.Repo.href({ params: { "*": session.issue.projectPath } })).children(
@@ -334,9 +455,9 @@ const SessionView = SessionPageDef.fragment((h, model: Model, session: Session) 
         Readiness(h, session.agent.readiness, "large", session.agent.readinessNote)
       )
     ),
-    model.error !== null &&
+    error !== null && !inlineError &&
       h.div.class("banner error").attr("role", "alert").children(
-        h.span(model.error),
+        h.span(error.message),
         h.button.class("link").attr("type", "button").on("click", SessionPageMessage.ClickedDismissError()).children(
           "Dismiss"
         )
@@ -347,12 +468,12 @@ const SessionView = SessionPageDef.fragment((h, model: Model, session: Session) 
       ),
     h.div.class("session-grid").children(
       h.aside.class("context-column").children(
-        IssuePanel(h, session, model.issueOpen),
-        DecisionsPanel(h, model, session),
-        TranscriptPanel(h, session)
+        IssuePanel(h, session, issueOpenOf(model, session)),
+        (!discussing || decisionsOf(session).length > 0) && DecisionsPanel(h, model, session),
+        (!discussing || session.transcript.some((s) => s.kind === "answer")) && TranscriptPanel(h, session)
       ),
       h.main.class("stage-column").children(
-        DiscussionStage(h, model, session),
+        DiscussionStage(h, model, session, inlineError ? error.message : null),
         h.section.class("grill").children(
           h.div.class("section-head").children(
             h.h2.class("section-title").children("The grill"),
@@ -530,11 +651,16 @@ const TranscriptItem = SessionPageDef.fragment((h, session: Session, segment: Se
   )
 })
 
-const SegmentText = SessionPageDef.fragment((h, segment: Segment, className: string) =>
+const SegmentText = SessionPageDef.fragment((
+  h,
+  segment: Segment,
+  className: string,
+  turns: ReadonlyArray<Turn> = turnsOf(segment)
+) =>
   segment.speakers === undefined
-    ? h.p.class(className).children(segment.text)
+    ? h.p.class(className).children(turns.map((turn) => turn.text).join("\n\n"))
     : h.div.class(className, "turns").children(
-      turnsOf(segment).map((turn, index) =>
+      turns.map((turn, index) =>
         h.p.key(String(index)).class("turn").children(
           turn.speaker !== null && h.strong.class("speaker").children(turn.speaker),
           turn.text
@@ -686,12 +812,38 @@ const NoteComposer = SessionPageDef.fragment((h, model: Model, target: string, p
     : null
 )
 
-const DiscussionStage = SessionPageDef.fragment((h, model: Model, session: Session) =>
-  h.section.class("card stage").children(
+const clockTime = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
+
+const shortened = (text: string, room: number) => {
+  const cut = text.slice(0, room)
+  const space = cut.lastIndexOf(" ")
+  return `${(space > room / 2 ? cut.slice(0, space) : cut).trimEnd()}…`
+}
+
+const previewOf = (segment: Segment): ReadonlyArray<Turn> | null => {
+  const turns = turnsOf(segment)
+  if (turns.reduce((total, turn) => total + turn.text.length, 0) <= PREVIEW_CHARS) return null
+  const kept: Array<Turn> = []
+  let room = PREVIEW_CHARS
+  for (const turn of turns) {
+    if (turn.text.length > room) {
+      if (room >= 40 || kept.length === 0) kept.push({ speaker: turn.speaker, text: shortened(turn.text, room) })
+      else kept[kept.length - 1] = { ...kept[kept.length - 1]!, text: `${kept[kept.length - 1]!.text}…` }
+      return kept
+    }
+    kept.push(turn)
+    room -= turn.text.length
+  }
+  return kept
+}
+
+const DiscussionStage = SessionPageDef.fragment((h, model: Model, session: Session, inlineError: string | null) => {
+  const fragments = [...discussionOf(session)].reverse()
+  return h.section.class("card stage").children(
     h.div.class("stage-intro").children(
       h.p.class("eyebrow").children("Open discussion"),
       h.h2.class("stage-title").children(
-        session.transcript.some((s) => s.kind === "discussion")
+        fragments.length > 0
           ? "Anything else to add?"
           : "Start by talking about the ticket."
       ),
@@ -700,15 +852,82 @@ const DiscussionStage = SessionPageDef.fragment((h, model: Model, session: Sessi
       )
     ),
     Recorder_(h, model, session, DISCUSSION, "Record discussion", false),
+    inlineError !== null &&
+      h.div.class("banner error recorder-error").attr("role", "alert").children(
+        h.span(inlineError),
+        h.button.class("link").attr("type", "button").on("click", SessionPageMessage.ClickedDismissError()).children(
+          "Dismiss"
+        )
+      ),
     model.composing === DISCUSSION
       ? NoteComposer(h, model, DISCUSSION, "Type what was said…")
       : h.button.class("link small").attr("type", "button").on(
         "click",
         SessionPageMessage.ClickedType({ target: DISCUSSION })
       )
-        .children("or type a note")
+        .children("or type a note"),
+    DiscussionFragments(h, model, session, fragments)
   )
-)
+})
+
+const DiscussionFragments = SessionPageDef.fragment((
+  h,
+  model: Model,
+  session: Session,
+  fragments: ReadonlyArray<Segment>
+) => {
+  const fresh = freshIdsOf(model, session)
+  const shown = model.allFragments ? fragments : fragments.slice(0, SHOWN_FRAGMENTS)
+  return h.div.class("fragments").children(
+    fragments.length === 0
+      ? h.p.class("fragments-empty muted small").children(
+        `Everything you say shows up here, as ${transcriberName(engineOf(h) ?? "hex")} transcribes it.`
+      )
+      : [
+        h.div.class("fragments-head").children(
+          h.h3.class("fragments-title").children("Recorded so far"),
+          h.span.class("muted small").children(
+            `${fragments.length} ${fragments.length === 1 ? "fragment" : "fragments"}`
+          )
+        ),
+        h.ol.class("fragment-list").children(
+          shown.map((segment) => FragmentItem(h, model, segment, fresh.includes(segment.id)))
+        ),
+        fragments.length > SHOWN_FRAGMENTS &&
+        h.button.class("link small fragments-more").attrs({
+          type: "button",
+          "aria-expanded": model.allFragments ? "true" : "false"
+        })
+          .on("click", SessionPageMessage.ToggledAllFragments()).children(
+            model.allFragments ? "Show only the latest" : `Show all ${fragments.length}`
+          )
+      ]
+  )
+})
+
+const FragmentItem = SessionPageDef.fragment((h, model: Model, segment: Segment, fresh: boolean) => {
+  const preview = previewOf(segment)
+  const expanded = model.expandedFragments.includes(segment.id)
+  const typed = segment.durationMs === 0 && segment.speakers === undefined && segment.captureId === undefined
+  return h.li.key(segment.id).class("fragment", fresh && "fresh").children(
+    h.div.class("fragment-meta").children(
+      h.time.attrs({ datetime: segment.at, title: new Date(segment.at).toLocaleString() }).children(
+        clockTime(segment.at)
+      ),
+      segment.durationMs > 0 && h.span.children(duration(segment.durationMs)),
+      typed && h.span.children("Typed"),
+      fresh && h.span.class("pill pill-ok fragment-badge").children("Just added")
+    ),
+    preview !== null && !expanded
+      ? SegmentText(h, segment, "fragment-text", preview)
+      : SegmentText(h, segment, "fragment-text"),
+    preview !== null &&
+      h.button.class("link small").attrs({ type: "button", "aria-expanded": expanded ? "true" : "false" })
+        .on("click", SessionPageMessage.ToggledFragment({ segmentId: segment.id })).children(
+          expanded ? "Show less" : "Show more"
+        )
+  )
+})
 
 const AgentWorking = SessionPageDef.fragment((h, title: string, activity: ReadonlyArray<string>) =>
   h.div.class("card agent-working").attr("aria-live", "polite").children(
@@ -972,13 +1191,48 @@ const DraftEditor = SessionPageDef.fragment((h, draft: Draft) =>
   )
 )
 
+const CONTROLS =
+  "button, a[href], input, textarea, select, summary, iframe, [contenteditable]:not([contenteditable='false']), [role=button], [role=link], [role=radio], [role=checkbox], [role=switch], [role=tab], [role=menuitem], [role=option], [role=textbox]"
+
+const onAControl = (event: KeyboardEvent) => {
+  const target = event.composedPath()[0]
+  return target instanceof Element &&
+    (target.closest(CONTROLS) !== null || (target instanceof HTMLElement && target.isContentEditable))
+}
+
+const ListenForSpaceBar = Mount.makeStream(
+  "ListenForSpaceBar",
+  { args: { enabled: Schema.Boolean } },
+  (node: HTMLElement, { enabled }, changes) =>
+    Stream.callback<void>((queue) =>
+      Effect.gen(function*() {
+        let listening = enabled
+        yield* changes.pipe(
+          Stream.runForEach((args) => Effect.sync(() => (listening = args.enabled))),
+          Effect.forkScoped
+        )
+        const onKey = (event: KeyboardEvent) => {
+          if (
+            !listening || event.key !== " " || event.repeat || event.defaultPrevented || event.isComposing ||
+            event.ctrlKey || event.metaKey || event.altKey || onAControl(event)
+          ) return
+          event.preventDefault()
+          Queue.offerUnsafe(queue, undefined)
+        }
+        const document = node.ownerDocument
+        yield* Effect.acquireRelease(
+          Effect.sync(() => document.addEventListener("keydown", onKey)),
+          () => Effect.sync(() => document.removeEventListener("keydown", onKey))
+        )
+      })
+    )
+)
+
 const HtmlSubscriptionKeys = HtmlSubscription.onDocument(
   "keydown",
   ({ alt, ctrl, defaultPrevented, editable, key, meta, repeat }) =>
     repeat || defaultPrevented || editable || ctrl || meta || alt
       ? undefined
-      : key === " "
-      ? SessionPageMessage.PressedSpace()
       : key === "e" || key === "E"
       ? SessionPageMessage.ToggledExplanation()
       : undefined,
@@ -999,37 +1253,62 @@ export const SessionPageNoDeps = SessionPageDef.make({
     note: "",
     editing: null,
     confirmPublish: false,
-    issueOpen: false,
+    issueOpen: null,
     explanationClosed: null,
     editingDecision: null,
+    fresh: [],
+    ownCaptures: [],
+    sawSession: false,
+    grillStarted: false,
+    expandedFragments: [],
+    allFragments: false,
     error: null
   }),
   update: {
     ClickedRecord: ($, { target }) => $.combine(record(target)),
     SucceededStartRecording: ($) =>
       $.evolve({ recording: (r) => (r === null ? null : { target: r.target, live: true }) }),
-    FailedStartRecording: ($, { message }) => $.evolve({ recording: null, error: message }),
+    FailedStartRecording: ($, { message, target }) => $.evolve({ recording: null, ...failed(message, target) }),
     MeasuredLevel: ($, { elapsedMs, level }) =>
       $.evolve({ levels: (levels) => [...levels, level].slice(-BARS), elapsedMs }),
     ClickedStopRecording: ($) => $.combine(stopRecording),
     ClickedCancelRecording: ($) => $.evolve({ recording: null, levels: [] }).run(CancelRecording.make()),
-    SucceededTranscribe: ($) => $.evolve({ transcribing: null, levels: [] }),
-    FailedTranscribe: ($, { message }) => $.evolve({ transcribing: null, levels: [], error: message }),
-    SucceededStartCapture: ($) => $.evolve({ starting: null, checking: false, checkedAt: 0 }),
-    FailedStartCapture: ($, { message }) => $.evolve({ starting: null, error: message }),
-    TickedCapture: ($, { now }) =>
-      $.model.checking || now - $.model.checkedAt < CHECK_EVERY_MS
+    SucceededTranscribe: ($, { added }) =>
+      $.evolve({ transcribing: null, levels: [], fresh: (marks) => added === null ? marks : marked(marks, added) }),
+    FailedTranscribe: ($, { message, target }) =>
+      $.evolve({ transcribing: null, levels: [], ...failed(message, target) }),
+    SucceededStartCapture: ($, { captureId }) =>
+      $.evolve({
+        starting: null,
+        checking: false,
+        checkedAt: 0,
+        ownCaptures: (ids) => captureId === null || ids.includes(captureId) ? ids : [...ids, captureId]
+      }),
+    FailedStartCapture: ($, { message, target }) => $.evolve({ starting: null, ...failed(message, target) }),
+    TickedCapture: ($, { now }) => {
+      const capture = sessionOf($)?.capture
+      return !capture || $.model.checking || now - $.model.checkedAt < CHECK_EVERY_MS
         ? $.evolve({ now })
-        : $.evolve({ now, checking: true, checkedAt: now }).run(ImportCapture.make({ id: $.props.id })),
+        : $.evolve({ now, checking: true, checkedAt: now }).run(
+          ImportCapture.make({ id: $.props.id, captureId: capture.id, questionId: capture.questionId })
+        )
+    },
     CheckedCapture: ($) => $.evolve({ checking: false }),
-    FailedCapture: ($, { message }) => $.evolve({ checking: false, error: message }),
+    FailedCapture: ($, { captureId, message, target }) =>
+      $.evolve({ checking: false, ...failed(message, target, captureId) }),
     ClickedCancelCapture: ($) => {
       const capture = sessionOf($)?.capture
       if (!capture) return $.model
       const stillRecording = capture.stage === "starting" || capture.stage === "recording"
       return $.evolve({
-        error: stillRecording ? "Biscotti is still recording. Stop it there before you record again." : null
-      }).run(run($.props.id, ApiAction.CancelCapture()))
+        error: stillRecording
+          ? {
+            message: "Biscotti is still recording. Stop it there before you record again.",
+            target: captureTargetOf(capture),
+            captureId: null
+          }
+          : null
+      }).run(run($.props.id, ApiAction.CancelCapture({ questionId: capture.questionId })))
     },
     ClickedType: ($, { target }) => $.evolve({ composing: target, note: "" }),
     UpdatedNote: ($, { text }) => $.evolve({ note: text }),
@@ -1040,7 +1319,7 @@ export const SessionPageNoDeps = SessionPageDef.make({
           run($.props.id, ApiAction.AddNote({ text: $.model.note.trim(), questionId: questionIdOf($.model.composing) }))
         ),
     ClickedCancelNote: ($) => $.evolve({ composing: null, note: "" }),
-    ClickedGrill: ($) => $.evolve({ error: null }).run(run($.props.id, ApiAction.Grill())),
+    ClickedGrill: ($) => $.evolve({ error: null, grillStarted: true }).run(run($.props.id, ApiAction.Grill())),
     ClickedSkip: ($, { questionId }) => $.run(run($.props.id, ApiAction.Skip({ questionId }))),
     ToggledLanguage: ($, { language }) => $.run(run($.props.id, ApiAction.ChangeLanguage({ language }))),
     ClickedDraft: ($) => $.evolve({ error: null, editing: null }).run(run($.props.id, ApiAction.Draft())),
@@ -1088,9 +1367,44 @@ export const SessionPageNoDeps = SessionPageDef.make({
       )
     },
     ClickedCancelDecision: ($) => $.evolve({ editingDecision: null }),
-    SucceededRunAction: ($) => $.model,
-    FailedRunAction: ($, { message }) => $.evolve({ error: message }),
+    SucceededRunAction: ($, { added }) =>
+      added === null ? $.model : $.evolve({ fresh: (marks) => marked(marks, added) }),
+    FailedRunAction: ($, { message, target }) => $.evolve(failed(message, target)),
     ClickedDismissError: ($) => $.evolve({ error: null }),
+    ToggledFragment: ($, { segmentId }) =>
+      $.evolve({
+        expandedFragments: (ids) => ids.includes(segmentId) ? ids.filter((id) => id !== segmentId) : [...ids, segmentId]
+      }),
+    ToggledAllFragments: ($) => $.evolve({ allFragments: (all) => !all }),
+    TimedFresh: ($, { segmentId, until }) =>
+      $.evolve({
+        fresh: (marks) =>
+          marks.map((m) =>
+            m.segmentId === segmentId ? { segmentId, until, phase: m.phase === "restored" ? "resumed" : m.phase } : m
+          )
+      }),
+    ExpiredFresh: ($, { segmentId }) => {
+      const captureId = sessionOf($)?.transcript.find((s) => s.id === segmentId)?.captureId
+      return $.evolve({
+        fresh: (marks) => marks.filter((m) => m.segmentId !== segmentId),
+        ownCaptures: (ids) => ids.filter((id) => id !== captureId)
+      })
+    },
+    ReceivedSession: ($, { captureId, captured }) => {
+      const own = $.model.sawSession || captureId === null || $.model.ownCaptures.includes(captureId)
+        ? $.model.ownCaptures
+        : [...$.model.ownCaptures, captureId]
+      const fresh = captured.filter((c) => own.includes(c.captureId))
+        .reduce((marks, c) => marked(marks, c.segmentId), $.model.fresh)
+      return $.evolve({
+        sawSession: true,
+        fresh,
+        ownCaptures: own.filter((id) =>
+          id === captureId ||
+          captured.some((c) => c.captureId === id && fresh.some((m) => m.segmentId === c.segmentId))
+        )
+      })
+    },
     PressedSpace: ($) => {
       const session = sessionOf($)
       if (
@@ -1104,6 +1418,21 @@ export const SessionPageNoDeps = SessionPageDef.make({
     }
   },
   subscriptions: ({ model, queries }) => [
+    ...(AsyncResult.isSuccess(queries.session) ? markedOf(model, queries.session.value) : []).map(({ mark }) =>
+      Subscription.make(
+        `fresh:${mark.segmentId}`,
+        [mark.segmentId, mark.until, mark.phase === "restored"],
+        ([segmentId, until, restored]) =>
+          Stream.fromEffect(Effect.gen(function*() {
+            const now = yield* Effect.clockWith((clock) => clock.currentTimeMillis)
+            if (until === null) return SessionPageMessage.TimedFresh({ segmentId, until: now + FRESH_MS })
+            if (until <= now) return SessionPageMessage.ExpiredFresh({ segmentId })
+            if (restored) return SessionPageMessage.TimedFresh({ segmentId, until })
+            yield* Effect.sleep(until - now)
+            return SessionPageMessage.ExpiredFresh({ segmentId })
+          }))
+      )
+    ),
     AsyncResult.isSuccess(queries.session) && queries.session.value.capture &&
     Subscription.make("capture", queries.session.value.capture.id, () =>
       Stream.tick("1 second").pipe(

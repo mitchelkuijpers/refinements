@@ -1,7 +1,5 @@
-import { transcriberName } from "#domain/Capture"
 import type { Project } from "#domain/Project"
-import { signInHint } from "#domain/Provider"
-import { ApiError, Session, SessionsTag, type SessionSummary } from "#domain/Session"
+import { ApiError, Language, Session, SessionsTag, type SessionSummary } from "#domain/Session"
 import { GetConfig } from "#queries/GetConfig"
 import { ListProjects } from "#queries/ListProjects"
 import { ListSessions } from "#queries/ListSessions"
@@ -24,14 +22,14 @@ export const HomePageMessage = UiSchema.TaggedEnum({
 })
 
 export class CreateSession extends Command.Service<CreateSession>()("home/CreateSession", {
-  args: { issue: Schema.String, repoPath: Schema.String },
+  args: { issue: Schema.String, repoPath: Schema.String, language: Language },
   success: HomePageMessage,
   invalidates: () => [SessionsTag]
 }) {
   static readonly layer = this.toLayer(Effect.gen(function*() {
     const api = yield* Api
     return (input) =>
-      api.createSession({ ...input, language: "nl" }).pipe(
+      api.createSession(input).pipe(
         Effect.match({
           onSuccess: (session) => HomePageMessage.SucceededCreateSession({ session }),
           onFailure: (error: ApiError) => HomePageMessage.FailedCreateSession({ message: error.message })
@@ -95,8 +93,17 @@ export const HomePageNoDeps = Html.component({
       UpdatedIssue: ({ value }) => $.evolve({ issue: value, error: null }),
       SubmittedIssue: () => {
         if ($.model.issue.trim() === "") return $.model
-        const repoPath = AsyncResult.isSuccess($.queries.config) ? $.queries.config.value.defaultRepoPath : ""
-        return $.evolve({ error: null }).run(CreateSession.make({ issue: $.model.issue, repoPath }))
+        if (!AsyncResult.isSuccess($.queries.config)) {
+          return $.evolve({ error: "The settings haven't loaded yet. Try again in a moment." })
+        }
+        const config = $.queries.config.value
+        return $.evolve({ error: null }).run(
+          CreateSession.make({
+            issue: $.model.issue,
+            repoPath: config.defaultRepoPath,
+            language: config.language ?? "nl"
+          })
+        )
       },
       SucceededCreateSession: ({ session }) =>
         $.run(AppNavigation.Session.push({ params: { id: session.id } }).pipe(Command.asNoop)),
@@ -114,10 +121,6 @@ export const HomePageNoDeps = Html.component({
     return h.div.class("pick").children(
       h.p.class("pick-step").children("Which repository?"),
       h.h1.class("pick-heading").children("What are we refining today?"),
-      config !== null && !config.trackerConfigured &&
-        h.p.class("banner error").children(
-          `Not signed in: ${signInHint(config.provider)} in .env, then restart to see your ${noun}.`
-        ),
       h.input.class("pick-search").attrs({
         type: "search",
         placeholder: `Search ${noun}…`,
@@ -143,22 +146,12 @@ export const HomePageNoDeps = Html.component({
           "aria-label": "Issue link"
         }).value(model.issue).on("input", ({ value }) => HomePageMessage.UpdatedIssue({ value })),
         model.issue.trim() !== "" &&
-          h.button.class("button primary").attr("type", "submit").disabled(creating).children(
+          h.button.class("button primary").attr("type", "submit").disabled(creating || config === null).children(
             creating ? h.span.class("spinner") : null,
             creating ? "Opening…" : "Open"
           )
       ),
-      model.error !== null && h.p.class("error").attr("role", "alert").children(model.error),
-      config !== null && !config.transcriber.available &&
-        h.p.class("pick-warning").attr("title", config.transcriber.detail).children(
-          config.transcriber.engine === "biscotti"
-            ? "Biscotti isn't answering: start it and switch on its MCP server (Settings → General → MCP) to record answers."
-            : "Hex isn't running: start it to record answers."
-        ),
-      config !== null && config.transcriber.available && config.transcriber.engine !== "hex" &&
-        h.p.class("pick-engine").attr("title", config.transcriber.detail).children(
-          `Recording and transcribing with ${transcriberName(config.transcriber.engine)}, with speaker labels.`
-        )
+      model.error !== null && h.p.class("error").attr("role", "alert").children(model.error)
     )
   }
 })

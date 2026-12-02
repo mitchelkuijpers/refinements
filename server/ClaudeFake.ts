@@ -209,4 +209,13 @@ const triage = (inputs: ReadonlyArray<TriageInput>, language: Language) =>
     } satisfies Triage
   })
 
-export const layer = Layer.succeed(Claude, Claude.of({ grill, draft, triage }))
+export const layer = Layer.succeed(
+  Claude,
+  Claude.of({
+    status: Effect.succeed({ ready: true, detail: "Demo mode: Claude's answers are scripted." }),
+    lastKnownReady: Effect.succeed(true),
+    grill,
+    draft,
+    triage
+  })
+)

@@ -15,6 +15,15 @@ const SystemLive = HttpApiBuilder.group(RefinementsApi, "system", (handlers) =>
       .handle("triage", ({ payload }) => refinements.triage(payload.project, payload.language))
   }))
 
+const SetupLive = HttpApiBuilder.group(RefinementsApi, "setup", (handlers) =>
+  Effect.gen(function*() {
+    const refinements = yield* Refinements
+    return handlers
+      .handle("check", () => refinements.setup)
+      .handle("language", ({ payload }) => refinements.chooseLanguage(payload.language))
+      .handle("microphone", ({ payload, query }) => refinements.testMicrophone({ audio: payload, mime: query.mime }))
+  }))
+
 const SessionsLive = HttpApiBuilder.group(RefinementsApi, "sessions", (handlers) =>
   Effect.gen(function*() {
     const refinements = yield* Refinements
@@ -30,7 +39,7 @@ const SessionsLive = HttpApiBuilder.group(RefinementsApi, "sessions", (handlers)
           questionId: query.question ?? null
         }))
       .handle("startCapture", ({ params, payload }) => refinements.startCapture(params.id, payload.question))
-      .handle("importCapture", ({ params }) => refinements.importCapture(params.id))
+      .handle("importCapture", ({ params, query }) => refinements.importCapture(params.id, query.capture))
       .handle("cancelCapture", ({ params }) => refinements.cancelCapture(params.id))
       .handle("note", ({ params, payload }) => refinements.note(params.id, payload.text, payload.question))
       .handle("grill", ({ params }) => refinements.startAgent(params.id, "grilling"))
@@ -43,7 +52,7 @@ const SessionsLive = HttpApiBuilder.group(RefinementsApi, "sessions", (handlers)
   }))
 
 export const ApiRoutes = HttpApiBuilder.layer(RefinementsApi).pipe(
-  Layer.provide([SystemLive, SessionsLive]),
+  Layer.provide([SystemLive, SetupLive, SessionsLive]),
   Layer.provide(Refinements.layer),
   Layer.provide(FetchHttpClient.layer)
 )

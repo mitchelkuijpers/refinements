@@ -1,14 +1,22 @@
 import { Config, Context, Duration, Effect, FileSystem, Layer, Option, Path, Ref, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { TranscriberError } from "../src/domain/Api.ts"
+import type { TranscriberState } from "../src/domain/Setup.ts"
 
 export interface HexStatus {
   readonly available: boolean
+  readonly state: TranscriberState
   readonly detail: string
+}
+
+interface HexProblem {
+  readonly state: "not-installed" | "not-answering"
+  readonly message: string
 }
 
 export class Hex extends Context.Service<Hex, {
   readonly status: Effect.Effect<HexStatus>
+  readonly probe: Effect.Effect<HexStatus>
   readonly transcribe: (audio: Uint8Array, mime: string) => Effect.Effect<string, TranscriberError>
 }>()("refinements/Hex") {
   static readonly layer = Layer.effect(
@@ -42,11 +50,11 @@ export class Hex extends Context.Service<Hex, {
         Effect.gen(function*() {
           const file = yield* bin
           const handle = yield* spawner.spawn(ChildProcess.make(file, args)).pipe(
-            Effect.mapError(() =>
-              new TranscriberError({
-                message: `Can't find the hex CLI (${file}). Install Hex in Applications, or set HEX_BIN.`
-              })
-            )
+            Effect.mapError((): HexProblem => ({
+              state: "not-installed",
+              message:
+                `Can't find the hex CLI (${file}). Install Hex in Applications, or set HEX_BIN in the settings file and restart.`
+            }))
           )
           const [stdout, stderr, code] = yield* Effect.all(
             [text(handle.stdout), text(handle.stderr), handle.exitCode.pipe(Effect.orElseSucceed(() => 1))],
@@ -57,29 +65,36 @@ export class Hex extends Context.Service<Hex, {
           Effect.scoped,
           Effect.timeoutOrElse({
             duration: timeout,
-            orElse: () => Effect.fail(new TranscriberError({ message: "Hex took too long." }))
+            orElse: () => Effect.fail<HexProblem>({ state: "not-answering", message: "Hex took too long." })
           })
         )
 
-      const check = exec(["--version"], "5 seconds").pipe(
+      const known = yield* Ref.make(Option.none<HexStatus>())
+
+      const probe = exec(["--version"], "5 seconds").pipe(
         Effect.map(({ code, stderr, stdout }): HexStatus =>
           code === 0
-            ? { available: true, detail: stdout || "hex" }
-            : { available: false, detail: stderr || `hex exited with ${code}` }
+            ? { available: true, state: "ready", detail: stdout || "hex" }
+            : { available: false, state: "not-answering", detail: stderr || `hex exited with ${code}` }
         ),
-        Effect.catch((error) => Effect.succeed<HexStatus>({ available: false, detail: error.message }))
+        Effect.catch((problem) =>
+          Effect.succeed<HexStatus>({
+            available: false,
+            state: problem.state,
+            detail: problem.state === "not-answering" ? "Hex didn't answer within 5 seconds." : problem.message
+          })
+        ),
+        Effect.tap((status) => Ref.set(known, status.available ? Option.some(status) : Option.none()))
       )
-
-      const known = yield* Ref.make(Option.none<HexStatus>())
 
       return Hex.of({
         status: Ref.get(known).pipe(
           Effect.flatMap(Option.match({
             onSome: Effect.succeed,
-            onNone: () =>
-              Effect.tap(check, (status) => status.available ? Ref.set(known, Option.some(status)) : Effect.void)
+            onNone: () => probe
           }))
         ),
+        probe,
         transcribe: Effect.fn("Hex.transcribe")(
           function*(audio, mime) {
             const dir = yield* fs.makeTempDirectoryScoped({ prefix: "refinements-" })
@@ -88,7 +103,7 @@ export class Hex extends Context.Service<Hex, {
             const { code, stderr, stdout } = yield* exec(
               ["transcribe", file, ...Option.match(model, { onNone: () => [], onSome: (m) => ["--model", m] })],
               "10 minutes"
-            )
+            ).pipe(Effect.mapError((problem) => new TranscriberError({ message: problem.message })))
             if (code === noSpeechExitCode) return ""
             if (code !== 0) {
               return yield* new TranscriberError({ message: stderr || `hex transcribe exited with ${code}` })

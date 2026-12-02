@@ -5,8 +5,9 @@ import assert from "node:assert/strict"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { ActiveTracker } from "../server/ActiveTracker.ts"
 import { Claude, decisionLog, type GrillOutput, issueContext } from "../server/Claude.ts"
-import { IssueTracker } from "../server/IssueTracker.ts"
+import { Preferences } from "../server/Preferences.ts"
 import { Refinements } from "../server/Refinements.ts"
 import { SessionStore } from "../server/SessionStore.ts"
 import { Transcriber } from "../server/Transcriber.ts"
@@ -36,6 +37,8 @@ const found = (decision: string, extra: Partial<Found> = {}): Found => ({
 const ScriptedClaude = Layer.succeed(
   Claude,
   Claude.of({
+    status: Effect.succeed({ ready: true, detail: "Scripted." }),
+    lastKnownReady: Effect.succeed(true),
     grill: () =>
       Effect.succeed({
         output: { questions: [], decisions: rounds.shift() ?? [], readiness: 50, readinessNote: "" },
@@ -56,7 +59,7 @@ const ScriptedClaude = Layer.succeed(
 const dataDir = await mkdtemp(join(tmpdir(), "refinements-decisions-"))
 
 const layer = Refinements.layerNoDeps.pipe(
-  Layer.provide([SessionStore.layer, IssueTracker.layer, Transcriber.layer, ScriptedClaude]),
+  Layer.provide([SessionStore.layer, ActiveTracker.layer, Preferences.layer, Transcriber.layer, ScriptedClaude]),
   Layer.provide([NodeServices.layer, FetchHttpClient.layer]),
   Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ DEMO: "1", DATA_DIR: dataDir, REPO_PATH: dataDir })))
 )

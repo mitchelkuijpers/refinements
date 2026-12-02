@@ -26,14 +26,26 @@ import {
   sameComment,
   type Segment
 } from "../src/domain/Session.ts"
+import type { MicrophoneTest, Setup } from "../src/domain/Setup.ts"
+import { ActiveTracker } from "./ActiveTracker.ts"
 import { Claude, type GrillOutput } from "./Claude.ts"
-import { IssueTracker } from "./IssueTracker.ts"
+import { DemoMode } from "./Demo.ts"
+import type { IssueTracker } from "./IssueTracker.ts"
+import { Launch } from "./Launch.ts"
+import { Preferences } from "./Preferences.ts"
 import { SessionStore, type StoredSession } from "./SessionStore.ts"
 import { Transcriber } from "./Transcriber.ts"
 import { transcriptNote } from "./TranscriptNote.ts"
 
+const LONGEST_MICROPHONE_TEST_BYTES = 5 * 1024 * 1024
+
 export class Refinements extends Context.Service<Refinements, {
   readonly config: Effect.Effect<AppConfig>
+  readonly setup: Effect.Effect<Setup>
+  readonly chooseLanguage: (language: Language) => Effect.Effect<Setup>
+  readonly testMicrophone: (
+    input: { audio: Uint8Array; mime: string }
+  ) => Effect.Effect<MicrophoneTest, BadRequest | NoSpeech | TranscriberError>
   readonly projects: (search: string) => Effect.Effect<ReadonlyArray<Project>, IssueTrackerError>
   readonly backlog: (project: string) => Effect.Effect<Backlog, BadRequest | IssueTrackerError>
   readonly triage: (project: string, language: Language) => Effect.Effect<Triage, IssueTrackerError | ClaudeError>
@@ -51,7 +63,8 @@ export class Refinements extends Context.Service<Refinements, {
     questionId: string | null
   ) => Effect.Effect<StoredSession, SessionNotFound | BadRequest | TranscriberError>
   readonly importCapture: (
-    id: string
+    id: string,
+    captureId?: string
   ) => Effect.Effect<StoredSession, SessionNotFound | BadRequest | NoSpeech | TranscriberError>
   readonly cancelCapture: (id: string) => Effect.Effect<StoredSession, SessionNotFound>
   readonly note: (
@@ -74,7 +87,10 @@ export class Refinements extends Context.Service<Refinements, {
     Refinements,
     Effect.gen(function*() {
       const store = yield* SessionStore
-      const tracker = yield* IssueTracker
+      const trackers = yield* ActiveTracker
+      const preferences = yield* Preferences
+      const launch = yield* Launch
+      const demo = yield* DemoMode
       const transcriber = yield* Transcriber
       const claude = yield* Claude
       const path = yield* Path.Path
@@ -85,7 +101,7 @@ export class Refinements extends Context.Service<Refinements, {
       const now = Effect.map(Effect.clockWith((clock) => clock.currentTimeMillis), (ms) => new Date(ms).toISOString())
 
       const hostOf = (session: StoredSession) => URL.parse(session.issue.webUrl)?.host.toLowerCase() ?? ""
-      const here = (session: StoredSession) =>
+      const here = (tracker: IssueTracker["Service"]) => (session: StoredSession) =>
         session.issue.provider === tracker.provider && hostOf(session) === tracker.host.toLowerCase()
 
       const isSameLocalDay = (iso: string | null, today: string) =>
@@ -93,7 +109,13 @@ export class Refinements extends Context.Service<Refinements, {
 
       const withSegment = Effect.fnUntraced(function*(
         session: StoredSession,
-        said: { text: string; durationMs: number; questionId: string | null; speakers?: ReadonlyArray<string> }
+        said: {
+          text: string
+          durationMs: number
+          questionId: string | null
+          speakers?: ReadonlyArray<string>
+          captureId?: string
+        }
       ) {
         const segment: Segment = {
           id: yield* store.newId,
@@ -102,7 +124,8 @@ export class Refinements extends Context.Service<Refinements, {
           questionId: said.questionId,
           text: said.text,
           durationMs: said.durationMs,
-          ...(said.speakers && said.speakers.length > 0 ? { speakers: said.speakers } : {})
+          ...(said.speakers && said.speakers.length > 0 ? { speakers: said.speakers } : {}),
+          ...(said.captureId === undefined ? {} : { captureId: said.captureId })
         }
         return {
           ...session,
@@ -273,31 +296,97 @@ export class Refinements extends Context.Service<Refinements, {
           : Effect.succeed(session)
       }
 
+      const setup = Effect.all({
+        active: trackers.recheck,
+        logins: trackers.logins,
+        claude: claude.status,
+        transcriberStatus: transcriber.probe,
+        language: preferences.language
+      }, { concurrency: "unbounded" }).pipe(
+        Effect.map(({ active: { choice, tracker }, claude, language, logins, transcriberStatus }): Setup => ({
+          demo,
+          settingsFile: launch.settingsFile,
+          tracker: {
+            provider: tracker.provider,
+            host: tracker.host,
+            signedIn: tracker.configured,
+            chosenBy: choice.chosenBy,
+            chosenDetail: choice.chosenDetail,
+            ignoredCheckout: launch.ignoredCheckout === null ? null : {
+              projectPath: launch.ignoredCheckout.project.projectPath,
+              provider: launch.ignoredCheckout.project.provider,
+              reason: launch.ignoredCheckout.reason
+            },
+            logins
+          },
+          claude,
+          transcriber: { engine: transcriber.engine, state: transcriberStatus.state, detail: transcriberStatus.detail },
+          language
+        })),
+        Effect.withSpan("Refinements.setup")
+      )
+
       return Refinements.of({
-        config: Effect.map(transcriber.status, (status) => ({
+        config: Effect.all({
+          active: trackers.current,
+          status: transcriber.status,
+          claudeReady: claude.lastKnownReady,
+          language: preferences.language
+        }, { concurrency: "unbounded" }).pipe(Effect.map(({ active: { tracker }, claudeReady, language, status }) => ({
           provider: tracker.provider,
           trackerConfigured: tracker.configured,
           transcriber: { engine: transcriber.engine, available: status.available, detail: status.detail },
+          claudeReady,
+          language,
           defaultRepoPath
-        })),
+        }))),
 
-        projects: (search) =>
-          Effect.all([tracker.listProjects(search), store.all], { concurrency: 2 }).pipe(
-            Effect.map(([found, sessions]) => {
-              const last = sessions.find(here)?.issue.projectPath
-              return found.map((project) => ({ ...project, lastUsed: project.path === last }))
+        setup,
+
+        chooseLanguage: (language) => Effect.andThen(preferences.setLanguage(language), setup),
+
+        testMicrophone: Effect.fn("Refinements.testMicrophone")(function*({ audio, mime }) {
+          if (transcriber.engine !== "hex") {
+            return yield* new BadRequest({
+              message: "Biscotti records by itself, so there is no microphone to test here."
             })
-          ),
+          }
+          if (audio.byteLength > LONGEST_MICROPHONE_TEST_BYTES) {
+            return yield* new BadRequest({ message: "That recording is too long for a microphone test." })
+          }
+          const text = yield* transcriber.transcribe(audio, mime).pipe(
+            Effect.timeoutOrElse({
+              duration: "1 minute",
+              orElse: () => Effect.fail(new TranscriberError({ message: "Hex took too long." }))
+            })
+          )
+          if (text === "") return yield* new NoSpeech()
+          return { text }
+        }),
+
+        projects: Effect.fn("Refinements.projects")(function*(search) {
+          const { tracker } = yield* trackers.current
+          const [found, sessions] = yield* Effect.all([tracker.listProjects(search), store.all], { concurrency: 2 })
+          const last = sessions.find(here(tracker))?.issue.projectPath
+          return found.map((project) => ({ ...project, lastUsed: project.path === last }))
+        }),
 
         backlog: Effect.fn("Refinements.backlog")(function*(project) {
           if (project === "") return yield* new BadRequest({ message: "Which project?" })
-          const [candidates, sessions, today] = yield* Effect.all([tracker.listCandidates(project), store.all, now], {
-            concurrency: 2
-          })
-          const inProject = sessions.filter((s) => here(s) && s.issue.projectPath === project)
+          const { tracker } = yield* trackers.current
+          const [candidates, sessions, today, chosen] = yield* Effect.all(
+            [tracker.listCandidates(project), store.all, now, preferences.language],
+            { concurrency: 2 }
+          )
+          const inProject = sessions.filter((s) => here(tracker)(s) && s.issue.projectPath === project)
+          const latest = inProject.reduce<StoredSession | undefined>(
+            (newest, s) => (newest === undefined || s.createdAt > newest.createdAt ? s : newest),
+            undefined
+          )
           return {
             project,
             label: tracker.labels.toRefine,
+            language: latest?.language ?? chosen ?? "nl",
             candidates: candidates.map((c) => ({
               ...c,
               sessionId: inProject.find((s) => s.issue.iid === c.iid && s.publishedAt === null)?.id ?? null
@@ -309,6 +398,7 @@ export class Refinements extends Context.Service<Refinements, {
         }),
 
         triage: Effect.fn("Refinements.triage")(function*(project, language) {
+          const { tracker } = yield* trackers.current
           const candidates = yield* tracker.listCandidates(project)
           if (candidates.length === 0) return { suggestion: "", issues: [] }
           const inputs = yield* Effect.forEach(
@@ -333,9 +423,10 @@ export class Refinements extends Context.Service<Refinements, {
         session: store.load,
 
         create: Effect.fn("Refinements.create")(function*(input) {
+          const { tracker } = yield* trackers.current
           const issue = yield* tracker.fetchIssue(input.issue)
           const open = (yield* store.all).find((s) =>
-            here(s) && reference(s.issue) === reference(issue) && s.publishedAt === null
+            here(tracker)(s) && reference(s.issue) === reference(issue) && s.publishedAt === null
           )
           if (open) return open
           const requested = input.repoPath.trim()
@@ -388,11 +479,11 @@ export class Refinements extends Context.Service<Refinements, {
               })
         }),
 
-        importCapture: Effect.fn("Refinements.importCapture")(function*(id) {
+        importCapture: Effect.fn("Refinements.importCapture")(function*(id, captureId) {
           if (transcriber.engine !== "biscotti") return yield* recordsHere
           const session = yield* store.load(id)
           const capture = session.capture
-          if (!capture) return session
+          if (!capture || (captureId !== undefined && capture.id !== captureId)) return session
           const outcome = yield* transcriber.check(capture)
           const whileStillPending = (f: (s: StoredSession) => StoredSession | Effect.Effect<StoredSession>) =>
             store.update(id, (s) => (s.capture?.id === capture.id ? f(s) : s))
@@ -421,7 +512,8 @@ export class Refinements extends Context.Service<Refinements, {
               text,
               durationMs: outcome.durationMs,
               questionId: capture.questionId,
-              speakers
+              speakers,
+              captureId: capture.id
             })
           )
           return yield* startNextRoundOnceAllAnswered(imported, capture.questionId)
@@ -475,6 +567,7 @@ export class Refinements extends Context.Service<Refinements, {
             })
           }
           if (!session.draft) return yield* new BadRequest({ message: "Draft the refined ticket first." })
+          const { tracker } = yield* trackers.current
           if (session.issue.provider !== tracker.provider) {
             return yield* new BadRequest({
               message: `This session belongs to ${providerName(session.issue.provider)}, and this instance works with ${
@@ -482,7 +575,7 @@ export class Refinements extends Context.Service<Refinements, {
               }. Set ISSUE_TRACKER=${session.issue.provider} and restart to publish it.`
             })
           }
-          if (!here(session)) {
+          if (!here(tracker)(session)) {
             return yield* new BadRequest({
               message: `This session's issue is on ${
                 hostOf(session)
@@ -500,6 +593,6 @@ export class Refinements extends Context.Service<Refinements, {
   )
 
   static readonly layer = this.layerNoDeps.pipe(
-    Layer.provide([SessionStore.layer, IssueTracker.layer, Transcriber.layer, Claude.layer])
+    Layer.provide([SessionStore.layer, ActiveTracker.layer, Preferences.layer, Transcriber.layer, Claude.layer])
   )
 }

@@ -1,5 +1,6 @@
 import { Clock, Effect, Layer } from "effect"
 import type { Turn } from "../src/domain/Capture.ts"
+import { SCRIPTED_BISCOTTI } from "../src/domain/Setup.ts"
 import { Biscotti, type CaptureCheck } from "./Biscotti.ts"
 
 const RECORDS_FOR_MS = 6000
@@ -20,7 +21,7 @@ const ANSWER: ReadonlyArray<Turn> = [
 export const layer = Layer.succeed(
   Biscotti,
   Biscotti.of({
-    status: Effect.succeed({ available: true, detail: "Demo mode: a scripted Biscotti" }),
+    status: Effect.succeed({ available: true, state: "ready", detail: SCRIPTED_BISCOTTI }),
     start: () => Effect.void,
     check: Effect.fnUntraced(function*(capture) {
       const meetingId = capture.meetingId ?? "demo-meeting"

@@ -99,7 +99,7 @@ export const RepoPageNoDeps = Html.component({
   name: "RepoPage",
   props: Schema.Struct({ project: Schema.String }),
   model: Schema.Struct({
-    language: Language,
+    language: Schema.NullOr(Language),
     triage: Schema.NullOr(Triage),
     error: Schema.NullOr(Schema.String)
   }),
@@ -109,9 +109,11 @@ export const RepoPageNoDeps = Html.component({
     backlog: { query: GetBacklog, args: ({ props }) => ({ project: props.project }) }
   }
 }).make({
-  init: () => ({ language: "nl" as const, triage: null, error: null }),
-  update: ($, message) =>
-    RepoPageMessage.match(message, {
+  init: () => ({ language: null, triage: null, error: null }),
+  update: ($, message) => {
+    const language = $.model.language ??
+      (AsyncResult.isSuccess($.queries.backlog) ? $.queries.backlog.value.language : "nl")
+    return RepoPageMessage.match(message, {
       ClickedIssue: ({ iid }) => {
         const backlog = AsyncResult.isSuccess($.queries.backlog) ? $.queries.backlog.value : null
         const existing = backlog?.candidates.find((c) => c.iid === iid)?.sessionId ?? null
@@ -120,29 +122,34 @@ export const RepoPageNoDeps = Html.component({
         }
         const repoPath = AsyncResult.isSuccess($.queries.config) ? $.queries.config.value.defaultRepoPath : ""
         return $.evolve({ error: null }).run(
-          StartSession.make({ issue: `${$.props.project}#${iid}`, repoPath, language: $.model.language })
+          StartSession.make({ issue: `${$.props.project}#${iid}`, repoPath, language })
         )
       },
       ToggledLanguage: ({ language }) => $.evolve({ language }),
-      ClickedHelp: () =>
-        $.evolve({ error: null }).run(RunTriage.make({ project: $.props.project, language: $.model.language })),
+      ClickedHelp: () => $.evolve({ error: null }).run(RunTriage.make({ project: $.props.project, language })),
       SucceededTriage: ({ triage }) => $.evolve({ triage }),
       SucceededCreateSession: ({ session }) =>
         $.run(AppNavigation.Session.push({ params: { id: session.id } }).pipe(Command.asNoop)),
       Failed: ({ message }) => $.evolve({ error: message }),
       ClickedDismissError: () => $.evolve({ error: null })
-    }),
+    })
+  },
   head: ({ props }) => [Head.title(projectName(props.project))],
   view: (h, model) => {
     const props = h.props
     const starting = h.isRunning(StartSession)
     const triaging = h.isRunning(RunTriage)
+    const backlogLanguage = AsyncResult.isSuccess(h.queries.backlog) ? h.queries.backlog.value.language : "nl"
     return h.div.class("pick backlog").children(
       h.div.class("repo-bar").children(
         h.span.class("repo-path").children(props.project),
         h.a.class("repo-change").attr("href", AppRoute.Home.href()).children("Change"),
         h.span.class("repo-bar-spacer"),
-        LanguageToggle(h, model.language, (language) => RepoPageMessage.ToggledLanguage({ language }))
+        LanguageToggle(
+          h,
+          model.language ?? backlogLanguage,
+          (language) => RepoPageMessage.ToggledLanguage({ language })
+        )
       ),
       model.error !== null &&
         h.div.class("banner error").attr("role", "alert").children(

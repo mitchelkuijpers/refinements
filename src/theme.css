@@ -607,18 +607,6 @@ body {
   background: transparent;
 }
 
-.pick-warning {
-  margin-top: 18px;
-  font-size: 13px;
-  color: var(--mid);
-}
-
-.pick-engine {
-  margin: 18px 0 0;
-  font-size: 13px;
-  color: var(--muted);
-}
-
 /* The repository the session stays on, with the way back to pick another. */
 .repo-bar {
   width: 100%;
