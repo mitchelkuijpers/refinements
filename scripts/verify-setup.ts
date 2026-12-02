@@ -996,7 +996,7 @@ const verifyBrowserReady = async () => {
   )
   check(
     "…and the session transcribes it as before",
-    await t.seen(".timeline-text", "Heard ", 20_000),
+    await t.seen(".stage .fragment-text", "Heard ", 20_000),
     await page.locator(".app").innerText().catch(() => "")
   )
   await t.close()

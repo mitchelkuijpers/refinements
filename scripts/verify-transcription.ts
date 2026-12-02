@@ -465,15 +465,34 @@ const verifyBrowserHex = async () => {
   await page.locator("button.issue-row", { hasText: "Export the transcript" }).click()
   await seen("the session opens with the record button", "button.record-button")
   check(
-    "the empty transcript names Hex",
-    (await page.locator(".transcript-panel").innerText()).includes("as Hex transcribes it")
+    "the empty discussion card names Hex",
+    (await page.locator(".stage .fragments-empty").innerText()).includes("as Hex transcribes it")
+  )
+  check(
+    "the original issue starts open while the team talks",
+    (await page.getByRole("button", { name: "Original issue" }).getAttribute("aria-expanded")) === "true" &&
+      await page.locator(".issue-panel .panel-body").isVisible()
+  )
+  check(
+    "…and the empty decisions and transcript panels step aside",
+    (await page.locator(".decisions-panel").count()) === 0 && (await page.locator(".transcript-panel").count()) === 0
   )
   await page.getByRole("button", { name: "Record discussion" }).click()
   await seen("the browser records: stop button and waveform", ".recorder.live .waveform")
   await page.waitForTimeout(1500)
   await page.getByRole("button", { name: "Stop recording" }).click()
-  await seen("the upload is transcribed by hex into the transcript", ".timeline-text", "Stub transcript of")
-  check("…as plain text, without speaker turns", (await page.locator(".timeline-text .turn").count()) === 0)
+  await seen("the upload is transcribed by hex into the discussion card", ".stage .fragment-text", "Stub transcript of")
+  check("…as plain text, without speaker turns", (await page.locator(".stage .fragment-text .turn").count()) === 0)
+  check(
+    "…marked as just added",
+    (await page.locator(".stage .fragment.fresh .fragment-badge").innerText().catch(() => "")) === "Just added"
+  )
+  check(
+    "…and announced to screen readers",
+    (await page.locator(".stage .fragments [aria-live='polite']").innerText()).startsWith(
+      "Added to the discussion: Stub transcript of"
+    )
+  )
   await page.waitForTimeout(700)
   await page.screenshot({ path: `${OUT}/0-hex-transcript.png` })
 
@@ -525,8 +544,8 @@ const verifyBrowserBiscotti = async () => {
   await page.locator("button.issue-row", { hasText: "Export the transcript" }).click()
   await seen("the session opens with the record button", "button.record-button")
   check(
-    "…and the empty transcript names Biscotti",
-    (await page.locator(".transcript-panel").innerText()).includes("as Biscotti transcribes it")
+    "…and the empty discussion card names Biscotti",
+    (await page.locator(".stage .fragments-empty").innerText()).includes("as Biscotti transcribes it")
   )
   await shot("3-session-idle")
 
@@ -547,8 +566,12 @@ const verifyBrowserBiscotti = async () => {
     "Biscotti is transcribing"
   )
   await shot("5-biscotti-transcribing")
-  await seen("the transcript arrives by itself, with speaker names", ".timeline-text .speaker", "Speaker 1")
-  check("…four turns, three speakers", (await page.locator(".timeline-text .turn").count()) === 4)
+  await seen(
+    "the transcript arrives by itself in the discussion card, with speaker names",
+    ".stage .fragment-text .speaker",
+    "Speaker 1"
+  )
+  check("…four turns, three speakers", (await page.locator(".stage .fragment-text .turn").count()) === 4)
   check("…and the record button is back", (await page.getByRole("button", { name: "Record discussion" }).count()) === 1)
   await shot("6-transcript-imported")
 

@@ -45,6 +45,9 @@ const DISCUSSION = "discussion"
 const questionIdOf = (target: string) => (target === DISCUSSION ? null : target)
 
 const BARS = 48
+const SHOWN_FRAGMENTS = 3
+const PREVIEW_CHARS = 280
+const FRESH_FOR = "6 seconds"
 
 export const ApiAction = UiSchema.TaggedEnum({
   Grill: {},
@@ -100,7 +103,10 @@ export const SessionPageMessage = UiSchema.TaggedEnum({
   ClickedEditDecision: { decisionId: Schema.String, text: Schema.String },
   UpdatedDecisionText: { text: Schema.String },
   SubmittedDecision: {},
-  ClickedCancelDecision: {}
+  ClickedCancelDecision: {},
+  ToggledFragment: { segmentId: Schema.String },
+  ToggledAllFragments: {},
+  ExpiredFresh: {}
 })
 
 export class StartRecording extends Command.Service<StartRecording>()("session/StartRecording", {
@@ -231,10 +237,14 @@ const SessionPageModel = Schema.Struct({
   note: Schema.String,
   editing: Schema.NullOr(Draft),
   confirmPublish: Schema.Boolean,
-  issueOpen: Schema.Boolean,
+  issueOpen: Schema.NullOr(Schema.Boolean),
   explanationClosed: Schema.NullOr(Schema.String),
   editingDecision: Schema.NullOr(Schema.Struct({ id: Schema.String, text: Schema.String })),
-  error: Schema.NullOr(Schema.String)
+  freshAfter: Schema.NullOr(Schema.Array(Schema.String)),
+  expandedFragments: Schema.Array(Schema.String),
+  allFragments: Schema.Boolean,
+  error: Schema.NullOr(Schema.String),
+  errorTarget: Schema.NullOr(Schema.String)
 })
 type Model = typeof SessionPageModel.Type
 
@@ -265,6 +275,19 @@ const engineOf = ($: { readonly queries: { readonly config: AsyncResult.AsyncRes
     ? "hex"
     : null
 
+const discussionOf = (session: Session) => session.transcript.filter((s) => s.kind === "discussion")
+
+const discussionIds = (session: Session | null) => session === null ? [] : discussionOf(session).map((s) => s.id)
+
+const freshIdsOf = (model: Model, session: Session) => {
+  const known = model.freshAfter
+  return known === null ? [] : discussionIds(session).filter((id) => !known.includes(id))
+}
+
+const inDiscussionPhase = (session: Session) => session.questions.length === 0 && session.agent.status !== "grilling"
+
+const issueOpenOf = (model: Model, session: Session) => model.issueOpen ?? session.questions.length === 0
+
 const startRecording = (target: string) =>
   SessionPageDef.update(($) =>
     $.model.recording !== null || $.model.transcribing !== null
@@ -274,6 +297,7 @@ const startRecording = (target: string) =>
         levels: [],
         elapsedMs: 0,
         error: null,
+        errorTarget: null,
         composing: null
       }).run(StartRecording.make())
   )
@@ -282,7 +306,12 @@ const startCapture = (target: string) =>
   SessionPageDef.update(($) => {
     const session = sessionOf($)
     if (session === null || session.capture || $.model.starting !== null) return $.model
-    return $.evolve({ starting: target, error: null })
+    return $.evolve({
+      starting: target,
+      error: null,
+      errorTarget: null,
+      freshAfter: target === DISCUSSION ? discussionIds(session) : $.model.freshAfter
+    })
       .run(StartCapture.make({ id: $.props.id, questionId: questionIdOf(target) }))
   })
 
@@ -296,7 +325,11 @@ const record = (target: string) =>
 const stopRecording = SessionPageDef.update(($) => {
   const recording = $.model.recording
   if (recording === null || !recording.live) return $.model
-  return $.evolve({ recording: null, transcribing: recording.target })
+  return $.evolve({
+    recording: null,
+    transcribing: recording.target,
+    freshAfter: recording.target === DISCUSSION ? discussionIds(sessionOf($)) : $.model.freshAfter
+  })
     .run(StopAndTranscribe.make({ id: $.props.id, questionId: questionIdOf(recording.target) }))
 })
 
@@ -317,6 +350,8 @@ const SessionView = SessionPageDef.fragment((h, model: Model, session: Session) 
   const rounds = [...new Set(session.questions.map((q) => q.round))].sort((a, b) => b - a)
   const busy = isBusy(session.agent)
   const current = currentQuestion(session)
+  const discussing = inDiscussionPhase(session)
+  const inlineError = model.errorTarget === DISCUSSION && current === undefined
   return h.div.class("session").children(
     h.header.class("session-header").children(
       h.div.class("session-heading").children(
@@ -334,7 +369,7 @@ const SessionView = SessionPageDef.fragment((h, model: Model, session: Session) 
         Readiness(h, session.agent.readiness, "large", session.agent.readinessNote)
       )
     ),
-    model.error !== null &&
+    model.error !== null && !inlineError &&
       h.div.class("banner error").attr("role", "alert").children(
         h.span(model.error),
         h.button.class("link").attr("type", "button").on("click", SessionPageMessage.ClickedDismissError()).children(
@@ -347,12 +382,12 @@ const SessionView = SessionPageDef.fragment((h, model: Model, session: Session) 
       ),
     h.div.class("session-grid").children(
       h.aside.class("context-column").children(
-        IssuePanel(h, session, model.issueOpen),
-        DecisionsPanel(h, model, session),
-        TranscriptPanel(h, session)
+        IssuePanel(h, session, issueOpenOf(model, session)),
+        (!discussing || decisionsOf(session).length > 0) && DecisionsPanel(h, model, session),
+        (!discussing || session.transcript.some((s) => s.kind === "answer")) && TranscriptPanel(h, session)
       ),
       h.main.class("stage-column").children(
-        DiscussionStage(h, model, session),
+        DiscussionStage(h, model, session, inlineError),
         h.section.class("grill").children(
           h.div.class("section-head").children(
             h.h2.class("section-title").children("The grill"),
@@ -686,12 +721,22 @@ const NoteComposer = SessionPageDef.fragment((h, model: Model, target: string, p
     : null
 )
 
-const DiscussionStage = SessionPageDef.fragment((h, model: Model, session: Session) =>
-  h.section.class("card stage").children(
+const clockTime = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
+
+const previewOf = (text: string) => {
+  if (text.length <= PREVIEW_CHARS) return null
+  const cut = text.slice(0, PREVIEW_CHARS)
+  const space = cut.lastIndexOf(" ")
+  return `${(space > PREVIEW_CHARS / 2 ? cut.slice(0, space) : cut).trimEnd()}…`
+}
+
+const DiscussionStage = SessionPageDef.fragment((h, model: Model, session: Session, inlineError: boolean) => {
+  const fragments = [...discussionOf(session)].reverse()
+  return h.section.class("card stage").children(
     h.div.class("stage-intro").children(
       h.p.class("eyebrow").children("Open discussion"),
       h.h2.class("stage-title").children(
-        session.transcript.some((s) => s.kind === "discussion")
+        fragments.length > 0
           ? "Anything else to add?"
           : "Start by talking about the ticket."
       ),
@@ -700,15 +745,87 @@ const DiscussionStage = SessionPageDef.fragment((h, model: Model, session: Sessi
       )
     ),
     Recorder_(h, model, session, DISCUSSION, "Record discussion", false),
+    inlineError && model.error !== null &&
+      h.div.class("banner error recorder-error").attr("role", "alert").children(
+        h.span(model.error),
+        h.button.class("link").attr("type", "button").on("click", SessionPageMessage.ClickedDismissError()).children(
+          "Dismiss"
+        )
+      ),
     model.composing === DISCUSSION
       ? NoteComposer(h, model, DISCUSSION, "Type what was said…")
       : h.button.class("link small").attr("type", "button").on(
         "click",
         SessionPageMessage.ClickedType({ target: DISCUSSION })
       )
-        .children("or type a note")
+        .children("or type a note"),
+    DiscussionFragments(h, model, session, fragments)
   )
-)
+})
+
+const DiscussionFragments = SessionPageDef.fragment((
+  h,
+  model: Model,
+  session: Session,
+  fragments: ReadonlyArray<Segment>
+) => {
+  const fresh = freshIdsOf(model, session)
+  const newest = fragments.find((s) => fresh.includes(s.id))
+  const shown = model.allFragments ? fragments : fragments.slice(0, SHOWN_FRAGMENTS)
+  return h.div.class("fragments").children(
+    h.p.class("visually-hidden").attrs({ role: "status", "aria-live": "polite" }).children(
+      newest === undefined ? "" : `Added to the discussion: ${newest.text.slice(0, 120)}`
+    ),
+    fragments.length === 0
+      ? h.p.class("fragments-empty muted small").children(
+        `Everything you say shows up here, as ${transcriberName(engineOf(h) ?? "hex")} transcribes it.`
+      )
+      : [
+        h.div.class("fragments-head").children(
+          h.h3.class("fragments-title").children("Recorded so far"),
+          h.span.class("muted small").children(
+            `${fragments.length} ${fragments.length === 1 ? "fragment" : "fragments"}`
+          )
+        ),
+        h.ol.class("fragment-list").children(
+          shown.map((segment) => FragmentItem(h, model, segment, fresh.includes(segment.id)))
+        ),
+        fragments.length > SHOWN_FRAGMENTS &&
+        h.button.class("link small fragments-more").attrs({
+          type: "button",
+          "aria-expanded": model.allFragments ? "true" : "false"
+        })
+          .on("click", SessionPageMessage.ToggledAllFragments()).children(
+            model.allFragments ? "Show only the latest" : `Show all ${fragments.length}`
+          )
+      ]
+  )
+})
+
+const FragmentItem = SessionPageDef.fragment((h, model: Model, segment: Segment, fresh: boolean) => {
+  const preview = previewOf(segment.text)
+  const expanded = model.expandedFragments.includes(segment.id)
+  return h.li.key(segment.id).class("fragment", fresh && "fresh").children(
+    h.div.class("fragment-meta").children(
+      h.time.attrs({ datetime: segment.at, title: new Date(segment.at).toLocaleString() }).children(
+        clockTime(segment.at)
+      ),
+      segment.durationMs > 0 && h.span.children(duration(segment.durationMs)),
+      segment.durationMs === 0 && h.span.children("Typed"),
+      fresh && h.span.class("pill pill-ok fragment-badge").children("Just added")
+    ),
+    SegmentText(
+      h,
+      preview !== null && !expanded ? { ...segment, text: preview } : segment,
+      "fragment-text"
+    ),
+    preview !== null &&
+      h.button.class("link small").attrs({ type: "button", "aria-expanded": expanded ? "true" : "false" })
+        .on("click", SessionPageMessage.ToggledFragment({ segmentId: segment.id })).children(
+          expanded ? "Show less" : "Show more"
+        )
+  )
+})
 
 const AgentWorking = SessionPageDef.fragment((h, title: string, activity: ReadonlyArray<string>) =>
   h.div.class("card agent-working").attr("aria-live", "polite").children(
@@ -999,36 +1116,46 @@ export const SessionPageNoDeps = SessionPageDef.make({
     note: "",
     editing: null,
     confirmPublish: false,
-    issueOpen: false,
+    issueOpen: null,
     explanationClosed: null,
     editingDecision: null,
-    error: null
+    freshAfter: null,
+    expandedFragments: [],
+    allFragments: false,
+    error: null,
+    errorTarget: null
   }),
   update: {
     ClickedRecord: ($, { target }) => $.combine(record(target)),
     SucceededStartRecording: ($) =>
       $.evolve({ recording: (r) => (r === null ? null : { target: r.target, live: true }) }),
-    FailedStartRecording: ($, { message }) => $.evolve({ recording: null, error: message }),
+    FailedStartRecording: ($, { message }) =>
+      $.evolve({ recording: null, error: message, errorTarget: $.model.recording?.target ?? null }),
     MeasuredLevel: ($, { elapsedMs, level }) =>
       $.evolve({ levels: (levels) => [...levels, level].slice(-BARS), elapsedMs }),
     ClickedStopRecording: ($) => $.combine(stopRecording),
     ClickedCancelRecording: ($) => $.evolve({ recording: null, levels: [] }).run(CancelRecording.make()),
     SucceededTranscribe: ($) => $.evolve({ transcribing: null, levels: [] }),
-    FailedTranscribe: ($, { message }) => $.evolve({ transcribing: null, levels: [], error: message }),
+    FailedTranscribe: ($, { message }) =>
+      $.evolve({ transcribing: null, levels: [], error: message, errorTarget: $.model.transcribing }),
     SucceededStartCapture: ($) => $.evolve({ starting: null, checking: false, checkedAt: 0 }),
-    FailedStartCapture: ($, { message }) => $.evolve({ starting: null, error: message }),
+    FailedStartCapture: ($, { message }) => $.evolve({ starting: null, error: message, errorTarget: $.model.starting }),
     TickedCapture: ($, { now }) =>
       $.model.checking || now - $.model.checkedAt < CHECK_EVERY_MS
         ? $.evolve({ now })
         : $.evolve({ now, checking: true, checkedAt: now }).run(ImportCapture.make({ id: $.props.id })),
     CheckedCapture: ($) => $.evolve({ checking: false }),
-    FailedCapture: ($, { message }) => $.evolve({ checking: false, error: message }),
+    FailedCapture: ($, { message }) => {
+      const capture = sessionOf($)?.capture
+      return $.evolve({ checking: false, error: message, errorTarget: capture ? captureTargetOf(capture) : null })
+    },
     ClickedCancelCapture: ($) => {
       const capture = sessionOf($)?.capture
       if (!capture) return $.model
       const stillRecording = capture.stage === "starting" || capture.stage === "recording"
       return $.evolve({
-        error: stillRecording ? "Biscotti is still recording. Stop it there before you record again." : null
+        error: stillRecording ? "Biscotti is still recording. Stop it there before you record again." : null,
+        errorTarget: captureTargetOf(capture)
       }).run(run($.props.id, ApiAction.CancelCapture()))
     },
     ClickedType: ($, { target }) => $.evolve({ composing: target, note: "" }),
@@ -1036,14 +1163,19 @@ export const SessionPageNoDeps = SessionPageDef.make({
     SubmittedNote: ($) =>
       $.model.composing === null || $.model.note.trim() === ""
         ? $.model
-        : $.evolve({ composing: null, note: "" }).run(
+        : $.evolve({
+          composing: null,
+          note: "",
+          freshAfter: $.model.composing === DISCUSSION ? discussionIds(sessionOf($)) : $.model.freshAfter
+        }).run(
           run($.props.id, ApiAction.AddNote({ text: $.model.note.trim(), questionId: questionIdOf($.model.composing) }))
         ),
     ClickedCancelNote: ($) => $.evolve({ composing: null, note: "" }),
-    ClickedGrill: ($) => $.evolve({ error: null }).run(run($.props.id, ApiAction.Grill())),
+    ClickedGrill: ($) => $.evolve({ error: null, errorTarget: null }).run(run($.props.id, ApiAction.Grill())),
     ClickedSkip: ($, { questionId }) => $.run(run($.props.id, ApiAction.Skip({ questionId }))),
     ToggledLanguage: ($, { language }) => $.run(run($.props.id, ApiAction.ChangeLanguage({ language }))),
-    ClickedDraft: ($) => $.evolve({ error: null, editing: null }).run(run($.props.id, ApiAction.Draft())),
+    ClickedDraft: ($) =>
+      $.evolve({ error: null, errorTarget: null, editing: null }).run(run($.props.id, ApiAction.Draft())),
     ClickedEditDraft: ($, { draft }) => $.evolve({ editing: draft, confirmPublish: false }),
     UpdatedDraftTitle: ($, { title }) =>
       $.evolve({ editing: (d) => (d === null ? null : { title, description: d.description }) }),
@@ -1089,8 +1221,14 @@ export const SessionPageNoDeps = SessionPageDef.make({
     },
     ClickedCancelDecision: ($) => $.evolve({ editingDecision: null }),
     SucceededRunAction: ($) => $.model,
-    FailedRunAction: ($, { message }) => $.evolve({ error: message }),
-    ClickedDismissError: ($) => $.evolve({ error: null }),
+    FailedRunAction: ($, { message }) => $.evolve({ error: message, errorTarget: null }),
+    ClickedDismissError: ($) => $.evolve({ error: null, errorTarget: null }),
+    ToggledFragment: ($, { segmentId }) =>
+      $.evolve({
+        expandedFragments: (ids) => ids.includes(segmentId) ? ids.filter((id) => id !== segmentId) : [...ids, segmentId]
+      }),
+    ToggledAllFragments: ($) => $.evolve({ allFragments: (all) => !all }),
+    ExpiredFresh: ($) => $.evolve({ freshAfter: null }),
     PressedSpace: ($) => {
       const session = sessionOf($)
       if (
@@ -1104,6 +1242,12 @@ export const SessionPageNoDeps = SessionPageDef.make({
     }
   },
   subscriptions: ({ model, queries }) => [
+    AsyncResult.isSuccess(queries.session) && freshIdsOf(model, queries.session.value).length > 0 &&
+    Subscription.make(
+      "fresh",
+      freshIdsOf(model, queries.session.value).join(","),
+      () => Stream.fromEffect(Effect.sleep(FRESH_FOR).pipe(Effect.as(SessionPageMessage.ExpiredFresh())))
+    ),
     AsyncResult.isSuccess(queries.session) && queries.session.value.capture &&
     Subscription.make("capture", queries.session.value.capture.id, () =>
       Stream.tick("1 second").pipe(
