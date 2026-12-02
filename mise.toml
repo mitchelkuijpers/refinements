@@ -1,13 +1,16 @@
 [tools]
+hk = "2.15.0"
 node = "26"
+pkl = "0.33.1"
 pnpm = "12.23.0" # same as packageManager in package.json
 
 [tasks.setup]
-description = "Install packages and the browser for the explanation checks"
+description = "Install packages, the browser for the explanation checks and the git hooks"
 run = [
   "pnpm install",
   "pnpm exec playwright install chromium",
   "test -f .env || cp .env.example .env",
+  "git config core.hooksPath .githooks",
 ]
 
 [tasks.dev]
@@ -19,6 +22,10 @@ description = "Start the app with a fake GitLab and a scripted Claude"
 run = "pnpm dev"
 env = { DEMO = "1" }
 
+[tasks.fix]
+description = "Format every file"
+run = "hk fix --all"
+
 [tasks.check]
-description = "Typecheck, lint and verify every explanation fixture"
-run = ["pnpm typecheck", "pnpm lint", "pnpm verify:explanations"]
+description = "Typecheck, lint, check formatting and verify every explanation fixture"
+run = ["pnpm typecheck", "pnpm lint", "pnpm format:check", "pnpm verify:explanations"]

@@ -56,8 +56,15 @@ const GRILL_SCHEMA = {
         additionalProperties: false,
         required: ["question", "why", "codeRefs", "explanation"],
         properties: {
-          question: { type: "string", description: "One short, concrete question in a single sentence of at most 20 words, that the team can answer out loud. No preamble or explanation: the reason goes in why, code details in codeRefs." },
-          why: { type: "string", description: "One sentence: what goes wrong in the ticket or the code if this stays unanswered." },
+          question: {
+            type: "string",
+            description:
+              "One short, concrete question in a single sentence of at most 20 words, that the team can answer out loud. No preamble or explanation: the reason goes in why, code details in codeRefs."
+          },
+          why: {
+            type: "string",
+            description: "One sentence: what goes wrong in the ticket or the code if this stays unanswered."
+          },
           codeRefs: {
             type: "array",
             items: {
@@ -73,12 +80,18 @@ const GRILL_SCHEMA = {
           },
           explanation: {
             type: ["string", "null"],
-            description: "Optional HTML fragment that makes the question easier to discuss, or null. See the system prompt for when and how."
+            description:
+              "Optional HTML fragment that makes the question easier to discuss, or null. See the system prompt for when and how."
           }
         }
       }
     },
-    readiness: { type: "integer", minimum: 0, maximum: 100, description: "How ready the ticket is to be picked up, 0-100." },
+    readiness: {
+      type: "integer",
+      minimum: 0,
+      maximum: 100,
+      description: "How ready the ticket is to be picked up, 0-100."
+    },
     readinessNote: { type: "string", description: "One short sentence on what is still missing, or why it is ready." }
   }
 } as const
@@ -93,7 +106,8 @@ const DRAFT_SCHEMA = {
   }
 } as const
 
-const systemAppend = (language: Language) => `
+const systemAppend = (language: Language) =>
+  `
 You are facilitating a backlog refinement for a software team. The team sits
 around one laptop and talks about a GitLab issue; their speech is transcribed
 by a local speech-to-text model, so expect transcription errors and mixed
@@ -178,22 +192,27 @@ const segmentText = (session: Session, from: number) => {
 
 const skipped = (session: Session) => {
   const list = session.questions.filter((q) => q.status === "skipped").map((q) => `- ${q.text}`)
-  return list.length === 0 ? "" : `\n\nThe team chose to skip these questions; don't ask them again:\n${list.join("\n")}`
+  return list.length === 0
+    ? ""
+    : `\n\nThe team chose to skip these questions; don't ask them again:\n${list.join("\n")}`
 }
 
-const firstPrompt = (session: Session) => `${issueContext(session)}
+const firstPrompt = (session: Session) =>
+  `${issueContext(session)}
 
 ## What the team said so far
 ${segmentText(session, 0)}${skipped(session)}
 
 Explore the code base as far as you need, then give your first round of questions.`
 
-const nextPrompt = (session: StoredSession) => `## New since your last questions
+const nextPrompt = (session: StoredSession) =>
+  `## New since your last questions
 ${segmentText(session, session.agentCursor ?? 0)}${skipped(session)}
 
 Check the code again where the answers raise something new, then give your next round of questions.`
 
-const draftPrompt = (session: Session) => `${issueContext(session)}
+const draftPrompt = (session: Session) =>
+  `${issueContext(session)}
 
 ## Full refinement transcript
 ${segmentText(session, 0)}
@@ -245,7 +264,8 @@ const TRIAGE_SCHEMA = {
           status: {
             type: "string",
             enum: ["ready", "unclear", "blocked", "too-big"],
-            description: "ready: can be refined now. unclear: waits on something outside the team, or it's unclear what is asked. blocked: has an open blocker. too-big: should be split before refining."
+            description:
+              "ready: can be refined now. unclear: waits on something outside the team, or it's unclear what is asked. blocked: has an open blocker. too-big: should be split before refining."
           },
           note: { type: "string", description: "At most 6 words on why, empty for ready." }
         }
@@ -284,7 +304,9 @@ const layerLive = Layer.effect(
         if (result._tag === "None") return yield* new ClaudeError({ message: "The agent ended without a result." })
         const message = result.value
         if (message.type !== "result") return yield* new ClaudeError({ message: "The agent ended without a result." })
-        if (message.subtype !== "success") return yield* new ClaudeError({ message: `The agent stopped: ${message.subtype}` })
+        if (message.subtype !== "success") {
+          return yield* new ClaudeError({ message: `The agent stopped: ${message.subtype}` })
+        }
         const output = yield* Schema.decodeUnknownEffect(schema)(message.structured_output).pipe(
           Effect.mapError(() => new ClaudeError({ message: "The agent gave no structured answer." }))
         )
@@ -299,24 +321,30 @@ const layerLive = Layer.effect(
       resume: string | undefined,
       onActivity: OnActivity
     ) =>
-      run(prompt, {
-        cwd: session.repoPath,
-        tools: ["Read", "Grep", "Glob"],
-        allowedTools: ["Read", "Grep", "Glob"],
-        permissionMode: "dontAsk",
-        settingSources: ["project"],
-        systemPrompt: { type: "preset", preset: "claude_code", append: systemAppend(session.language) },
-        outputFormat: { type: "json_schema", schema: jsonSchema },
-        maxTurns: 60,
-        ...(resume ? { resume } : {})
-      }, schema, (message) =>
-        message.type === "assistant"
-          ? Effect.forEach(
-            message.message.content.flatMap((block) => (block.type === "tool_use" ? [block] : [])),
-            (block) => onActivity(describeTool(path, session.repoPath, block.name, block.input as Record<string, unknown>)),
-            { discard: true }
-          )
-          : Effect.void)
+      run(
+        prompt,
+        {
+          cwd: session.repoPath,
+          tools: ["Read", "Grep", "Glob"],
+          allowedTools: ["Read", "Grep", "Glob"],
+          permissionMode: "dontAsk",
+          settingSources: ["project"],
+          systemPrompt: { type: "preset", preset: "claude_code", append: systemAppend(session.language) },
+          outputFormat: { type: "json_schema", schema: jsonSchema },
+          maxTurns: 60,
+          ...(resume ? { resume } : {})
+        },
+        schema,
+        (message) =>
+          message.type === "assistant"
+            ? Effect.forEach(
+              message.message.content.flatMap((block) => (block.type === "tool_use" ? [block] : [])),
+              (block) =>
+                onActivity(describeTool(path, session.repoPath, block.name, block.input as Record<string, unknown>)),
+              { discard: true }
+            )
+            : Effect.void
+      )
 
     const resumeOrStartFresh = <A>(
       session: StoredSession,
@@ -342,32 +370,42 @@ const layerLive = Layer.effect(
 
     return Claude.of({
       grill: (session, onActivity) =>
-        resumeOrStartFresh(session, firstPrompt(session), nextPrompt(session), GRILL_SCHEMA, GrillOutput, onActivity).pipe(
-          Effect.withSpan("Claude.grill")
-        ),
+        resumeOrStartFresh(session, firstPrompt(session), nextPrompt(session), GRILL_SCHEMA, GrillOutput, onActivity)
+          .pipe(
+            Effect.withSpan("Claude.grill")
+          ),
       draft: (session, onActivity) =>
         resumeOrStartFresh(session, draftPrompt(session), draftPrompt(session), DRAFT_SCHEMA, Draft, onActivity).pipe(
           Effect.withSpan("Claude.draft")
         ),
       triage: (inputs, language) => {
-        const issues = inputs.map(({ blockedBy, issue }) => [
-          `## #${issue.iid} ${issue.title}`,
-          blockedBy.length > 0 ? `Blocked by (open): ${blockedBy.join(", ")}` : "No open blockers.",
-          issue.description.trim() || "(no description)",
-          ...issue.comments.map((c) => `> ${c.author}: ${c.body}`)
-        ].join("\n")).join("\n\n")
+        const issues = inputs.map(({ blockedBy, issue }) =>
+          [
+            `## #${issue.iid} ${issue.title}`,
+            blockedBy.length > 0 ? `Blocked by (open): ${blockedBy.join(", ")}` : "No open blockers.",
+            issue.description.trim() || "(no description)",
+            ...issue.comments.map((c) => `> ${c.author}: ${c.body}`)
+          ].join("\n")
+        ).join("\n\n")
         const prompt = `The team is about to refine tickets. These issues wait for refinement:
 
 ${issues}
 
-Put them in the order to refine them and say for each one whether it's ready. Write the suggestion and notes in ${languageName(language)}.`
-        return run(prompt, {
-          tools: [],
-          permissionMode: "dontAsk",
-          settingSources: [],
-          outputFormat: { type: "json_schema", schema: TRIAGE_SCHEMA },
-          maxTurns: 3
-        }, Triage, () => Effect.void).pipe(
+Put them in the order to refine them and say for each one whether it's ready. Write the suggestion and notes in ${
+          languageName(language)
+        }.`
+        return run(
+          prompt,
+          {
+            tools: [],
+            permissionMode: "dontAsk",
+            settingSources: [],
+            outputFormat: { type: "json_schema", schema: TRIAGE_SCHEMA },
+            maxTurns: 3
+          },
+          Triage,
+          () => Effect.void
+        ).pipe(
           Effect.map((result) => result.output),
           Effect.mapError((error) => new ClaudeError({ message: `Claude couldn't sort the issues: ${error.message}` })),
           Effect.withSpan("Claude.triage")

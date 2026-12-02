@@ -72,7 +72,11 @@ const rows = (backlog: Backlog, triage: Triage | null): ReadonlyArray<Row> => {
     .map((candidate): Row => {
       const read = byIid.get(candidate.iid)
       if (candidate.blockedBy.length > 0) {
-        return { candidate, status: "blocked", note: candidate.blockedBy.map((b) => b.reference.replace(/^.*#/, "#")).join(", ") }
+        return {
+          candidate,
+          status: "blocked",
+          note: candidate.blockedBy.map((b) => b.reference.replace(/^.*#/, "#")).join(", ")
+        }
       }
       return read ? { candidate, status: read.status, note: read.note } : { candidate, status: "ready", note: "" }
     })
@@ -110,14 +114,17 @@ export const RepoPageNoDeps = Html.component({
       ClickedIssue: ({ iid }) => {
         const backlog = AsyncResult.isSuccess($.queries.backlog) ? $.queries.backlog.value : null
         const existing = backlog?.candidates.find((c) => c.iid === iid)?.sessionId ?? null
-        if (existing !== null) return $.run(AppNavigation.Session.push({ params: { id: existing } }).pipe(Command.asNoop))
+        if (existing !== null) {
+          return $.run(AppNavigation.Session.push({ params: { id: existing } }).pipe(Command.asNoop))
+        }
         const repoPath = AsyncResult.isSuccess($.queries.config) ? $.queries.config.value.defaultRepoPath : ""
         return $.evolve({ error: null }).run(
           StartSession.make({ issue: `${$.props.project}#${iid}`, repoPath, language: $.model.language })
         )
       },
       ToggledLanguage: ({ language }) => $.evolve({ language }),
-      ClickedHelp: () => $.evolve({ error: null }).run(RunTriage.make({ project: $.props.project, language: $.model.language })),
+      ClickedHelp: () =>
+        $.evolve({ error: null }).run(RunTriage.make({ project: $.props.project, language: $.model.language })),
       SucceededTriage: ({ triage }) => $.evolve({ triage }),
       SucceededCreateSession: ({ session }) =>
         $.run(AppNavigation.Session.push({ params: { id: session.id } }).pipe(Command.asNoop)),
@@ -139,7 +146,9 @@ export const RepoPageNoDeps = Html.component({
       model.error !== null &&
         h.div.class("banner error").attr("role", "alert").children(
           h.span(model.error),
-          h.button.class("link").attr("type", "button").on("click", RepoPageMessage.ClickedDismissError()).children("Dismiss")
+          h.button.class("link").attr("type", "button").on("click", RepoPageMessage.ClickedDismissError()).children(
+            "Dismiss"
+          )
         ),
       AsyncResult.match(h.queries.backlog, {
         onInitial: () => h.p.class("pick-empty").children(h.span.class("spinner"), "Loading issues…"),
@@ -151,12 +160,18 @@ export const RepoPageNoDeps = Html.component({
             h.p.class("pick-step").children(list.length === 0 ? "Nothing to refine" : `${list.length} to refine`),
             h.h1.class("pick-heading").children(list.length === 0 ? "All refined." : "Which ticket first?"),
             list.length === 0 &&
-              h.p.class("pick-empty").children("Give an issue the ", h.code(backlog.label), " label in GitLab and it shows up here."),
+              h.p.class("pick-empty").children(
+                "Give an issue the ",
+                h.code(backlog.label),
+                " label in GitLab and it shows up here."
+              ),
             model.triage !== null && model.triage.suggestion !== "" &&
               h.p.class("claude-line").children(h.b("Claude"), model.triage.suggestion),
             list.length > 0 &&
               h.ul.class("issue-list").children(
-                list.map((row) => IssueRow(h, row, row === first, starting, RepoPageMessage.ClickedIssue({ iid: row.candidate.iid })))
+                list.map((row) =>
+                  IssueRow(h, row, row === first, starting, RepoPageMessage.ClickedIssue({ iid: row.candidate.iid }))
+                )
               ),
             backlog.refinedToday.length > 0 &&
               h.div.class("refined-today").children(
@@ -164,12 +179,13 @@ export const RepoPageNoDeps = Html.component({
                 h.ul.class("issue-list").children(
                   backlog.refinedToday.map((r) =>
                     h.li.key(`done-${r.sessionId}`).children(
-                      h.a.class("issue-row done").attr("href", AppRoute.Session.href({ params: { id: r.sessionId } })).children(
-                        h.span.class("status-dot done"),
-                        h.span.class("issue-iid").children(`#${r.iid}`),
-                        h.span.class("issue-title").children(r.title),
-                        h.span.class("issue-note").children("published")
-                      )
+                      h.a.class("issue-row done").attr("href", AppRoute.Session.href({ params: { id: r.sessionId } }))
+                        .children(
+                          h.span.class("status-dot done"),
+                          h.span.class("issue-iid").children(`#${r.iid}`),
+                          h.span.class("issue-title").children(r.title),
+                          h.span.class("issue-note").children("published")
+                        )
                     )
                   )
                 )
@@ -180,7 +196,11 @@ export const RepoPageNoDeps = Html.component({
                   h.button.class("button primary large").attr("type", "button").disabled(starting)
                     .on("click", RepoPageMessage.ClickedIssue({ iid: first.candidate.iid })).children(
                       starting ? h.span.class("spinner") : null,
-                      starting ? "Opening…" : first.candidate.sessionId !== null ? `Continue #${first.candidate.iid}` : `Refine #${first.candidate.iid}`
+                      starting
+                        ? "Opening…"
+                        : first.candidate.sessionId !== null
+                        ? `Continue #${first.candidate.iid}`
+                        : `Refine #${first.candidate.iid}`
                     ),
                 list.length > 1 &&
                   h.button.class("button large").attr("type", "button").disabled(triaging)
@@ -209,7 +229,9 @@ const IssueRow = <M>(h: Html.H<M>, row: Row, suggested: boolean, busy: boolean, 
             ? "in progress"
             : status === "blocked"
             ? [STATUS_TEXT.blocked, " ", h.b(note)]
-            : note !== "" ? note : STATUS_TEXT[status]
+            : note !== ""
+            ? note
+            : STATUS_TEXT[status]
         )
       )
   )
@@ -217,6 +239,8 @@ const IssueRow = <M>(h: Html.H<M>, row: Row, suggested: boolean, busy: boolean, 
 
 export const RepoPage = RepoPageNoDeps.pipe(
   Component.provide(
-    Layer.mergeAll(StartSession.layer, RunTriage.layer, GetBacklog.layer, GetConfig.layer).pipe(Layer.provide(Api.layer))
+    Layer.mergeAll(StartSession.layer, RunTriage.layer, GetBacklog.layer, GetConfig.layer).pipe(
+      Layer.provide(Api.layer)
+    )
   )
 )

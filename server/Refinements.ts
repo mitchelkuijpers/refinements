@@ -1,7 +1,14 @@
 import { Config, Context, Effect, FiberMap, Layer, Path } from "effect"
 import { BadRequest, ClaudeError, GitLabError, HexError, NoSpeech, SessionNotFound } from "../src/domain/Api.ts"
 import type { Backlog, Project, Triage } from "../src/domain/Project.ts"
-import { type Config as AppConfig, type Draft, type Language, type Question, reference, type Segment } from "../src/domain/Session.ts"
+import {
+  type Config as AppConfig,
+  type Draft,
+  type Language,
+  type Question,
+  reference,
+  type Segment
+} from "../src/domain/Session.ts"
 import { Claude } from "./Claude.ts"
 import { GitLab } from "./GitLab.ts"
 import { Hex } from "./Hex.ts"
@@ -15,12 +22,18 @@ export class Refinements extends Context.Service<Refinements, {
   readonly triage: (project: string, language: Language) => Effect.Effect<Triage, GitLabError | ClaudeError>
   readonly sessions: SessionStore["Service"]["list"]
   readonly session: (id: string) => Effect.Effect<StoredSession, SessionNotFound>
-  readonly create: (input: { issue: string; repoPath: string; language: Language }) => Effect.Effect<StoredSession, GitLabError>
+  readonly create: (
+    input: { issue: string; repoPath: string; language: Language }
+  ) => Effect.Effect<StoredSession, GitLabError>
   readonly record: (
     id: string,
     input: { audio: Uint8Array; mime: string; durationMs: number; questionId: string | null }
   ) => Effect.Effect<StoredSession, SessionNotFound | NoSpeech | HexError>
-  readonly note: (id: string, text: string, questionId: string | null) => Effect.Effect<StoredSession, SessionNotFound | BadRequest>
+  readonly note: (
+    id: string,
+    text: string,
+    questionId: string | null
+  ) => Effect.Effect<StoredSession, SessionNotFound | BadRequest>
   readonly startAgent: (id: string, kind: "grilling" | "drafting") => Effect.Effect<StoredSession, SessionNotFound>
   readonly saveDraft: (id: string, draft: Draft) => Effect.Effect<StoredSession, SessionNotFound>
   readonly skip: (id: string, questionId: string) => Effect.Effect<StoredSession, SessionNotFound>
@@ -129,7 +142,9 @@ export class Refinements extends Context.Service<Refinements, {
             Effect.tapCause((cause) => Effect.logError(`The agent failed ${kind}`, cause)),
             Effect.catchCause((cause) => {
               const failure = cause.reasons.find((r) => r._tag === "Fail")
-              const message = failure && failure._tag === "Fail" ? failure.error.message : "The agent stopped unexpectedly."
+              const message = failure && failure._tag === "Fail"
+                ? failure.error.message
+                : "The agent stopped unexpectedly."
               return store.update(id, (s) => ({
                 ...s,
                 agent: { ...s.agent, status: "failed" as const, activity: [], error: message }
@@ -187,11 +202,15 @@ export class Refinements extends Context.Service<Refinements, {
         triage: Effect.fn("Refinements.triage")(function*(project, language) {
           const candidates = yield* gitlab.listCandidates(project)
           if (candidates.length === 0) return { suggestion: "", issues: [] }
-          const inputs = yield* Effect.forEach(candidates, (c) =>
-            Effect.map(gitlab.fetchIssue(`${project}#${c.iid}`), (issue) => ({
-              issue,
-              blockedBy: c.blockedBy.map((b) => b.reference)
-            })), { concurrency: 8 })
+          const inputs = yield* Effect.forEach(
+            candidates,
+            (c) =>
+              Effect.map(gitlab.fetchIssue(`${project}#${c.iid}`), (issue) => ({
+                issue,
+                blockedBy: c.blockedBy.map((b) => b.reference)
+              })),
+            { concurrency: 8 }
+          )
           const result = yield* claude.triage(inputs, language)
           const known = new Set(candidates.map((c) => c.iid))
           const seen = new Set<number>()

@@ -131,7 +131,9 @@ const layerLive = Layer.effect(
                 response.text.pipe(
                   Effect.orElseSucceed(() => ""),
                   Effect.flatMap((body) =>
-                    Effect.fail(new GitLabError({ message: `GitLab answered ${response.status}: ${body.slice(0, 300)}` }))
+                    Effect.fail(
+                      new GitLabError({ message: `GitLab answered ${response.status}: ${body.slice(0, 300)}` })
+                    )
                   )
                 )
             )
@@ -142,7 +144,9 @@ const layerLive = Layer.effect(
       execute(HttpClientRequest.get(url, urlParams ? { urlParams } : undefined)).pipe(
         Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)),
         Effect.mapError((error) =>
-          error._tag === "GitLabError" ? error : new GitLabError({ message: `GitLab sent something unexpected: ${error.message}` })
+          error._tag === "GitLabError"
+            ? error
+            : new GitLabError({ message: `GitLab sent something unexpected: ${error.message}` })
         )
       )
 
@@ -191,35 +195,47 @@ const layerLive = Layer.effect(
           ...(search.trim() !== "" ? { search: search.trim() } : {})
         }
         const projects = yield* get(Schema.Array(GitLabProject), "/projects", query)
-        return yield* Effect.forEach(projects, (project) =>
-          get(GitLabIssueStatistics, `/projects/${project.id}/issues_statistics`, { labels: labels.toRefine }).pipe(
-            Effect.map((stats) => ({
-              path: project.path_with_namespace,
-              name: project.name,
-              group: project.namespace.full_path,
-              toRefine: stats.statistics.counts.opened
-            }))
-          ), { concurrency: 8 })
+        return yield* Effect.forEach(
+          projects,
+          (project) =>
+            get(GitLabIssueStatistics, `/projects/${project.id}/issues_statistics`, { labels: labels.toRefine }).pipe(
+              Effect.map((stats) => ({
+                path: project.path_with_namespace,
+                name: project.name,
+                group: project.namespace.full_path,
+                toRefine: stats.statistics.counts.opened
+              }))
+            ),
+          { concurrency: 8 }
+        )
       }),
       listCandidates: Effect.fn("GitLab.listCandidates")(function*(projectPath) {
-        const issues = yield* get(Schema.Array(GitLabListedIssue), `/projects/${encodeURIComponent(projectPath)}/issues`, {
-          state: "opened",
-          labels: labels.toRefine,
-          order_by: "created_at",
-          sort: "asc",
-          per_page: "50"
-        })
-        return yield* Effect.forEach(issues, (issue) =>
-          get(Schema.Array(GitLabLink), `${issuePath(projectPath, issue.iid)}/links`).pipe(
-            Effect.map((links) => ({
-              iid: issue.iid,
-              title: issue.title,
-              webUrl: issue.web_url,
-              blockedBy: links
-                .filter((link) => link.link_type === "is_blocked_by" && link.state === "opened")
-                .map((link) => ({ reference: link.references.full, title: link.title, webUrl: link.web_url }))
-            }))
-          ), { concurrency: 8 })
+        const issues = yield* get(
+          Schema.Array(GitLabListedIssue),
+          `/projects/${encodeURIComponent(projectPath)}/issues`,
+          {
+            state: "opened",
+            labels: labels.toRefine,
+            order_by: "created_at",
+            sort: "asc",
+            per_page: "50"
+          }
+        )
+        return yield* Effect.forEach(
+          issues,
+          (issue) =>
+            get(Schema.Array(GitLabLink), `${issuePath(projectPath, issue.iid)}/links`).pipe(
+              Effect.map((links) => ({
+                iid: issue.iid,
+                title: issue.title,
+                webUrl: issue.web_url,
+                blockedBy: links
+                  .filter((link) => link.link_type === "is_blocked_by" && link.state === "opened")
+                  .map((link) => ({ reference: link.references.full, title: link.title, webUrl: link.web_url }))
+              }))
+            ),
+          { concurrency: 8 }
+        )
       }),
       checkoutProject: Effect.fn("GitLab.checkoutProject")(function*(projectPath) {
         const target = path.resolve(reposDir, projectPath)
@@ -228,19 +244,24 @@ const layerLive = Layer.effect(
           yield* git(["-C", target, "pull", "--ff-only", "--quiet"]).pipe(Effect.ignore)
           return target
         }
-        if (Option.isNone(token)) return yield* new GitLabError({ message: "GITLAB_TOKEN is needed to clone the project." })
+        if (Option.isNone(token)) {
+          return yield* new GitLabError({ message: "GITLAB_TOKEN is needed to clone the project." })
+        }
         yield* fs.makeDirectory(path.dirname(target), { recursive: true }).pipe(Effect.mapError(failed))
         const withToken = new URL(remote)
         withToken.username = "oauth2"
         withToken.password = Redacted.value(token.value)
-        const code = yield* git(["clone", "--depth", "50", "--quiet", Redacted.make(withToken.toString()), target]).pipe(
-          Effect.timeoutOrElse({
-            duration: "5 minutes",
-            orElse: () => Effect.fail(new GitLabError({ message: `Cloning ${projectPath} took too long.` }))
-          }),
-          Effect.mapError(failed)
-        )
-        if (code !== 0) return yield* new GitLabError({ message: `Couldn't clone ${projectPath} (git exited with ${code}).` })
+        const code = yield* git(["clone", "--depth", "50", "--quiet", Redacted.make(withToken.toString()), target])
+          .pipe(
+            Effect.timeoutOrElse({
+              duration: "5 minutes",
+              orElse: () => Effect.fail(new GitLabError({ message: `Cloning ${projectPath} took too long.` }))
+            }),
+            Effect.mapError(failed)
+          )
+        if (code !== 0) {
+          return yield* new GitLabError({ message: `Couldn't clone ${projectPath} (git exited with ${code}).` })
+        }
         const removeTokenFromGitConfig = git(["-C", target, "remote", "set-url", "origin", remote])
         yield* removeTokenFromGitConfig.pipe(Effect.mapError(failed))
         return target

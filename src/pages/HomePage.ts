@@ -42,7 +42,10 @@ const ProjectRow = <M>(h: Html.H<M>, project: Project) =>
   h.li.key(project.path).children(
     h.a.class("pick-row").attr("href", AppRoute.Repo.href({ params: { "*": project.path } })).children(
       h.span.class("pick-main").children(
-        h.strong.class("pick-title").children(project.name, project.lastUsed && h.span.class("pick-badge").children("last time")),
+        h.strong.class("pick-title").children(
+          project.name,
+          project.lastUsed && h.span.class("pick-badge").children("last time")
+        ),
         h.span.class("pick-sub").children(project.group)
       ),
       h.span.class("pick-count", project.toRefine === 0 && "none").children(
@@ -142,13 +145,17 @@ export const HomePageNoDeps = Html.component({
       ),
       model.error !== null && h.p.class("error").attr("role", "alert").children(model.error),
       config !== null && !config.hexAvailable &&
-        h.p.class("pick-warning").attr("title", config.hexDetail).children("Hex isn't running: start it to record answers.")
+        h.p.class("pick-warning").attr("title", config.hexDetail).children(
+          "Hex isn't running: start it to record answers."
+        )
     )
   }
 })
 
 export const HomePage = HomePageNoDeps.pipe(
   Component.provide(
-    Layer.mergeAll(CreateSession.layer, GetConfig.layer, ListProjects.layer, ListSessions.layer).pipe(Layer.provide(Api.layer))
+    Layer.mergeAll(CreateSession.layer, GetConfig.layer, ListProjects.layer, ListSessions.layer).pipe(
+      Layer.provide(Api.layer)
+    )
   )
 )

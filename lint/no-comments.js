@@ -1,4 +1,5 @@
-const directive = /^\s*(oxlint-|eslint-|@effect-diagnostics|@ts-(expect-error|ignore|nocheck|check)\b|\/\s*<reference\b|#__PURE__|@__PURE__|@vite-ignore)/
+const directive =
+  /^\s*(oxlint-|eslint-|@effect-diagnostics|@ts-(expect-error|ignore|nocheck|check)\b|\/\s*<reference\b|#__PURE__|@__PURE__|@vite-ignore)/
 
 const isAllowed = (comment) => comment.type === "Shebang" || directive.test(comment.value)
 

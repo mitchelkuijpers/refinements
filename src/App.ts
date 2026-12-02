@@ -53,7 +53,9 @@ export const App = Html.component({
         NotFound: () =>
           h.div.class("empty").children(
             h.h1.class("display small").children("Nothing here."),
-            h.button.class("button").attr("type", "button").on("click", AppMessage.ClickedHome()).children("Back to start")
+            h.button.class("button").attr("type", "button").on("click", AppMessage.ClickedHome()).children(
+              "Back to start"
+            )
           )
       })
     )

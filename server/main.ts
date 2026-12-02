@@ -34,7 +34,10 @@ const main = Effect.gen(function*() {
       Flag.withDescription("fake GitLab and a scripted Claude, no tokens spent")
     ),
     port: Flag.Int("port").pipe(Flag.withDescription("port to listen on (default 5180, or PORT)"), Flag.optional),
-    host: Flag.String("host").pipe(Flag.withDescription("host to listen on (default localhost, or HOST)"), Flag.optional),
+    host: Flag.String("host").pipe(
+      Flag.withDescription("host to listen on (default localhost, or HOST)"),
+      Flag.optional
+    ),
     open: Flag.Boolean("open").pipe(
       Flag.withDefault(true),
       Flag.withDescription("open the browser (--no-open to skip)")
@@ -44,7 +47,10 @@ const main = Effect.gen(function*() {
       yield* fs.makeDirectory(configDir, { recursive: true })
       if (!(yield* fs.exists(configFile))) yield* fs.copyFile(path.join(root, ".env.example"), configFile)
 
-      const envThenFile = ConfigProvider.orElse(ConfigProvider.fromEnv(), yield* ConfigProvider.fromDotEnv({ path: configFile }))
+      const envThenFile = ConfigProvider.orElse(
+        ConfigProvider.fromEnv(),
+        yield* ConfigProvider.fromDotEnv({ path: configFile })
+      )
       const demo = flags.demo || (yield* DemoMode.parse(envThenFile))
       const flagsThenEnvThenFile = ConfigProvider.fromUnknown(flags.demo ? { DEMO: "1" } : {}).pipe(
         ConfigProvider.orElse(envThenFile),
@@ -79,7 +85,11 @@ const main = Effect.gen(function*() {
           yield* Console.log(`Settings    ${configFile}`)
           if (!demo && !tokenSet) yield* Console.log("            set GITLAB_TOKEN there, or try --demo")
           if (flags.open) {
-            const opener = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open"
+            const opener = process.platform === "darwin"
+              ? "open"
+              : process.platform === "win32"
+              ? "explorer"
+              : "xdg-open"
             const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
             yield* spawner.exitCode(ChildProcess.make(opener, [url])).pipe(Effect.ignore, Effect.forkDetach)
           }
@@ -103,11 +113,11 @@ const main = Effect.gen(function*() {
             : Effect.fail(error))
       )
     })).pipe(
-    Command.withDescription(`Talk through a GitLab issue, get grilled by Claude, publish the refined ticket.
+      Command.withDescription(`Talk through a GitLab issue, get grilled by Claude, publish the refined ticket.
 
 Settings: ${configFile}
 Data:     ${dataDir}`)
-  )
+    )
 
   return yield* Command.run(command, { version })
 })

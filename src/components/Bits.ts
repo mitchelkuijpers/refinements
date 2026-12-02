@@ -1,6 +1,6 @@
-import { Cause } from "effect"
 import type { Language } from "#domain/Session"
 import type { Html } from "@effect/ui/html"
+import { Cause } from "effect"
 
 export const LanguageToggle = <M>(
   h: Html.H<M>,
@@ -26,17 +26,23 @@ export const Readiness = <M>(h: Html.H<M>, value: number, size: "small" | "large
   const circumference = 2 * Math.PI * radius
   const tone = value >= 80 ? "ok" : value >= 50 ? "mid" : "low"
   return h.div.class("readiness", `readiness-${size}`, `tone-${tone}`).attr("title", note).children(
-    h.svg.attrs({ width: String(box), height: String(box), viewBox: `0 0 ${box} ${box}`, "aria-hidden": "true" }).children(
-      h.circle.class("track").attrs({ cx: String(box / 2), cy: String(box / 2), r: String(radius), "stroke-width": String(stroke) }),
-      h.circle.class("value").attrs({
-        cx: String(box / 2),
-        cy: String(box / 2),
-        r: String(radius),
-        "stroke-width": String(stroke),
-        "stroke-dasharray": `${(circumference * value) / 100} ${circumference}`,
-        transform: `rotate(-90 ${box / 2} ${box / 2})`
-      })
-    ),
+    h.svg.attrs({ width: String(box), height: String(box), viewBox: `0 0 ${box} ${box}`, "aria-hidden": "true" })
+      .children(
+        h.circle.class("track").attrs({
+          cx: String(box / 2),
+          cy: String(box / 2),
+          r: String(radius),
+          "stroke-width": String(stroke)
+        }),
+        h.circle.class("value").attrs({
+          cx: String(box / 2),
+          cy: String(box / 2),
+          r: String(radius),
+          "stroke-width": String(stroke),
+          "stroke-dasharray": `${(circumference * value) / 100} ${circumference}`,
+          transform: `rotate(-90 ${box / 2} ${box / 2})`
+        })
+      ),
     h.span.class("readiness-value").children(`${value}`),
     size === "large" && h.span.class("readiness-label").children("ready")
   )

@@ -3,7 +3,11 @@ import type { Html } from "@effect/ui/html"
 type Block =
   | { readonly _tag: "Heading"; readonly level: number; readonly text: string }
   | { readonly _tag: "Paragraph"; readonly text: string }
-  | { readonly _tag: "List"; readonly ordered: boolean; readonly items: ReadonlyArray<{ text: string; task: boolean | null }> }
+  | {
+    readonly _tag: "List"
+    readonly ordered: boolean
+    readonly items: ReadonlyArray<{ text: string; task: boolean | null }>
+  }
   | { readonly _tag: "Code"; readonly text: string }
   | { readonly _tag: "Quote"; readonly text: string }
   | { readonly _tag: "Rule" }
@@ -53,7 +57,10 @@ const parse = (source: string): ReadonlyArray<Block> => {
         items.push(task ? { text: task[2]!, task: task[1] !== " " } : { text, task: null })
         i++
         while (i < lines.length && /^\s{2,}\S/.test(lines[i]!) && !listItem.test(lines[i]!)) {
-          items[items.length - 1] = { ...items[items.length - 1]!, text: `${items[items.length - 1]!.text} ${lines[i]!.trim()}` }
+          items[items.length - 1] = {
+            ...items[items.length - 1]!,
+            text: `${items[items.length - 1]!.text} ${lines[i]!.trim()}`
+          }
           i++
         }
       }
@@ -120,7 +127,9 @@ export const Markdown = <M>(h: Html.H<M>, source: string) =>
         case "Rule":
           return h.hr.key(String(index))
         case "List":
-          return (block.ordered ? h.ol : h.ul).key(String(index)).class(block.items.some((it) => it.task !== null) && "tasks")
+          return (block.ordered ? h.ol : h.ul).key(String(index)).class(
+            block.items.some((it) => it.task !== null) && "tasks"
+          )
             .children(block.items.map((item, n) =>
               h.li.key(String(n)).class(item.task === true && "done").children(
                 item.task !== null && h.span.class("box").attr("aria-hidden", "true").children(item.task ? "✓" : ""),

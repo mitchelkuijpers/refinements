@@ -61,9 +61,10 @@ export class SessionStore extends Context.Service<SessionStore, {
           Effect.flatMap(decode),
           Effect.catch(() => new SessionNotFound({ id }))
         )
-        const withoutInterruptedRun: StoredSession = session.agent.status === "grilling" || session.agent.status === "drafting"
-          ? { ...session, agent: { ...session.agent, status: "idle", activity: [] } }
-          : session
+        const withoutInterruptedRun: StoredSession =
+          session.agent.status === "grilling" || session.agent.status === "drafting"
+            ? { ...session, agent: { ...session.agent, status: "idle", activity: [] } }
+            : session
         cache.set(id, withoutInterruptedRun)
         return withoutInterruptedRun
       })

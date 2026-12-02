@@ -42,7 +42,11 @@ export class Hex extends Context.Service<Hex, {
         Effect.gen(function*() {
           const file = yield* bin
           const handle = yield* spawner.spawn(ChildProcess.make(file, args)).pipe(
-            Effect.mapError(() => new HexError({ message: `Can't find the hex CLI (${file}). Install Hex in Applications, or set HEX_BIN.` }))
+            Effect.mapError(() =>
+              new HexError({
+                message: `Can't find the hex CLI (${file}). Install Hex in Applications, or set HEX_BIN.`
+              })
+            )
           )
           const [stdout, stderr, code] = yield* Effect.all(
             [text(handle.stdout), text(handle.stderr), handle.exitCode.pipe(Effect.orElseSucceed(() => 1))],
@@ -72,21 +76,26 @@ export class Hex extends Context.Service<Hex, {
         status: Ref.get(known).pipe(
           Effect.flatMap(Option.match({
             onSome: Effect.succeed,
-            onNone: () => Effect.tap(check, (status) => status.available ? Ref.set(known, Option.some(status)) : Effect.void)
+            onNone: () =>
+              Effect.tap(check, (status) => status.available ? Ref.set(known, Option.some(status)) : Effect.void)
           }))
         ),
-        transcribe: Effect.fn("Hex.transcribe")(function*(audio, mime) {
-          const dir = yield* fs.makeTempDirectoryScoped({ prefix: "refinements-" })
-          const file = path.join(dir, `recording.${extensionFor(mime)}`)
-          yield* fs.writeFile(file, audio)
-          const { code, stderr, stdout } = yield* exec(
-            ["transcribe", file, ...Option.match(model, { onNone: () => [], onSome: (m) => ["--model", m] })],
-            "10 minutes"
-          )
-          if (code === noSpeechExitCode) return ""
-          if (code !== 0) return yield* new HexError({ message: stderr || `hex transcribe exited with ${code}` })
-          return stdout
-        }, Effect.scoped, Effect.catchTag("PlatformError", (error) => Effect.fail(new HexError({ message: error.message }))))
+        transcribe: Effect.fn("Hex.transcribe")(
+          function*(audio, mime) {
+            const dir = yield* fs.makeTempDirectoryScoped({ prefix: "refinements-" })
+            const file = path.join(dir, `recording.${extensionFor(mime)}`)
+            yield* fs.writeFile(file, audio)
+            const { code, stderr, stdout } = yield* exec(
+              ["transcribe", file, ...Option.match(model, { onNone: () => [], onSome: (m) => ["--model", m] })],
+              "10 minutes"
+            )
+            if (code === noSpeechExitCode) return ""
+            if (code !== 0) return yield* new HexError({ message: stderr || `hex transcribe exited with ${code}` })
+            return stdout
+          },
+          Effect.scoped,
+          Effect.catchTag("PlatformError", (error) => Effect.fail(new HexError({ message: error.message })))
+        )
       })
     })
   )
@@ -95,8 +104,12 @@ export class Hex extends Context.Service<Hex, {
 const noSpeechExitCode = 4
 
 const extensionFor = (mime: string) =>
-  mime.includes("webm") ? "webm"
-  : mime.includes("mp4") || mime.includes("m4a") ? "m4a"
-  : mime.includes("ogg") ? "ogg"
-  : mime.includes("wav") ? "wav"
-  : "webm"
+  mime.includes("webm") ?
+    "webm"
+    : mime.includes("mp4") || mime.includes("m4a") ?
+    "m4a"
+    : mime.includes("ogg") ?
+    "ogg"
+    : mime.includes("wav") ?
+    "wav"
+    : "webm"
