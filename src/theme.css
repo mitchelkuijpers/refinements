@@ -82,7 +82,6 @@ body {
   }
 }
 
-
 .topbar {
   background: transparent;
   border-bottom-color: transparent;
@@ -109,8 +108,7 @@ body {
 .display,
 .session-title,
 .section-title,
-.stage-title,
-.draft-title {
+.stage-title {
   font-weight: 800;
   letter-spacing: -0.03em;
 }
@@ -214,20 +212,6 @@ body {
 .grill-prompt p,
 .section-head p {
   display: none;
-}
-
-.agent-working .activity li:not(.current) {
-  display: none;
-}
-
-.agent-orb {
-  background: conic-gradient(from 0deg, var(--green), transparent 70%);
-}
-
-/* Long activity lines stay inside the card (the text, not the orb). */
-.agent-working > div:not(.agent-orb) {
-  min-width: 0;
-  flex: 1;
 }
 
 /* ------------------------------------------------------------ asking
@@ -1035,53 +1019,6 @@ body {
   .repo-bar {
     flex-wrap: wrap;
   }
-}
-
-/* After publishing: done, and on to the next ticket. The refined ticket
-   stays below; the rest of the session steps aside. */
-.session-grid:has(.published) {
-  grid-template-columns: minmax(0, 860px);
-  justify-content: center;
-}
-
-.session-grid:has(.published) .context-column,
-.session-grid:has(.published) .stage,
-.session-grid:has(.published) .grill {
-  display: none;
-}
-
-.published {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  padding: 40px 0 48px;
-}
-
-.published-check {
-  width: 84px;
-  height: 84px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: var(--ok-soft);
-  color: var(--green);
-  font-size: 38px;
-  font-weight: 800;
-  box-shadow: 0 0 0 1px color-mix(in oklab, var(--green) 40%, transparent);
-  margin-bottom: 24px;
-}
-
-.published-title {
-  font-size: clamp(30px, 3.4vw, 44px);
-  font-weight: 800;
-  letter-spacing: -0.03em;
-  margin: 0 0 8px;
-}
-
-.published-sub {
-  color: var(--muted);
-  margin: 0 0 28px;
 }
 
 @media (prefers-color-scheme: light) {
@@ -1936,4 +1873,476 @@ button.asking-step {
   .grill-end-list li {
     padding: 8px 0;
   }
+}
+
+/* ------------------------------------------------------------ ticket
+   The refined ticket is the page, at reading width. Each section edits in
+   place. Beside it: what publishing does, the one primary action, and a
+   quiet way to tell Claude what to change. On a narrow window the side
+   column becomes a bar at the bottom. */
+
+body:has(.session.ticketing) .topbar {
+  background: color-mix(in oklab, var(--paper) 88%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.ticket-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 680px) 290px;
+  justify-content: center;
+  gap: 56px;
+  align-items: start;
+}
+
+.ticket {
+  min-width: 0;
+  animation: rise 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.ticket-eyebrow {
+  margin: 22px 0 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ticket-heading,
+.ticket-section {
+  position: relative;
+  margin: 0 -12px;
+  padding: 4px 38px 4px 12px;
+  border-radius: 12px;
+  transition: background 0.15s;
+}
+
+.ticket-heading.editable,
+.ticket-section.editable {
+  cursor: text;
+}
+
+.ticket-heading.editable:hover,
+.ticket-section.editable:hover {
+  background: var(--surface-2);
+}
+
+.ticket-heading.changed,
+.ticket-section.changed {
+  animation: ticket-changed 2.4s ease-out;
+}
+
+@keyframes ticket-changed {
+  0%,
+  30% {
+    background: var(--rec-soft);
+  }
+
+  100% {
+    background: transparent;
+  }
+}
+
+.ticket-title {
+  margin: 0;
+  font-size: clamp(28px, 3.2vw, 36px);
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+}
+
+.ticket-section-title {
+  margin: 20px 0 6px;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.ticket-section .markdown {
+  font-size: 15.5px;
+  line-height: 1.65;
+  padding-bottom: 8px;
+}
+
+.ticket-section .markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.ticket-pen {
+  all: unset;
+  position: absolute;
+  top: 20px;
+  right: 12px;
+  font-size: 14px;
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.ticket-heading .ticket-pen {
+  top: 14px;
+}
+
+.ticket-heading:hover .ticket-pen,
+.ticket-section:hover .ticket-pen,
+.ticket-pen:focus-visible {
+  opacity: 1;
+}
+
+.ticket-pen:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.ticket-section.editing,
+.ticket-title-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 8px;
+}
+
+.ticket-title-edit {
+  margin: 0 -12px;
+  padding: 4px 12px 8px;
+}
+
+.ticket-section.editing textarea,
+.ticket-title-input {
+  width: 100%;
+  border: 1px solid var(--rec);
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: var(--paper);
+  color: var(--ink);
+  outline: none;
+}
+
+.ticket-section.editing textarea {
+  font: 14px/1.6 var(--mono);
+  resize: vertical;
+}
+
+.ticket-title-input {
+  font: 800 26px/1.2 var(--sans);
+  letter-spacing: -0.02em;
+}
+
+.ticket-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 16px;
+}
+
+.ticket-edit-actions .link {
+  font-size: 13px;
+}
+
+.ticket-side {
+  position: sticky;
+  top: 84px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  padding-top: 44px;
+}
+
+.ticket-what {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.ticket-what li {
+  display: grid;
+  grid-template-columns: 16px 1fr;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.ticket-what li::before {
+  content: "→";
+  color: var(--rec);
+}
+
+.ticket-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: -8px;
+}
+
+.ticket-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--mid);
+}
+
+.ticket-note .link {
+  color: inherit;
+}
+
+.ticket-proposals {
+  margin: 0;
+}
+
+.ticket-publish {
+  width: 100%;
+}
+
+.ticket-change {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+
+.ticket-change > strong {
+  font-size: 14px;
+}
+
+.ticket-change-hint {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.ticket-change-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ticket-change-row .record-button.quiet {
+  --size: 46px;
+  flex-shrink: 0;
+}
+
+.ticket-change-row .key {
+  min-width: 0;
+}
+
+.ticket-change-row .link {
+  font-size: 13px;
+}
+
+.ticket-change .recorder {
+  gap: 12px;
+}
+
+.ticket-change .recorder.compact .record-button {
+  --size: 46px;
+}
+
+.ticket-change .recorder-live {
+  min-width: 0;
+}
+
+.ticket-change .note-composer textarea {
+  font-size: 13.5px;
+}
+
+.ticket-asked {
+  margin: 0;
+  padding: 8px 10px;
+  border-left: 3px solid var(--rec);
+  border-radius: 0 10px 10px 0;
+  background: var(--surface-2);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+
+.ticket-asked .ticket-asked-text,
+.ticket-asked .turn {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ticket-spinner {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  margin: 14px;
+  border-radius: 50%;
+  border: 2.5px solid var(--line);
+  border-top-color: var(--rec);
+  animation: spin 0.8s linear infinite;
+}
+
+.ticket-change-status {
+  min-width: 0;
+  font-size: 13px;
+  color: var(--muted);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 1100px) {
+  .ticket-grid {
+    grid-template-columns: minmax(0, 1fr) 250px;
+    gap: 36px;
+  }
+}
+
+@media (max-width: 900px) {
+  .session.ticketing {
+    padding-bottom: 150px;
+  }
+
+  .ticket-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ticket-side {
+    position: fixed;
+    z-index: 20;
+    top: auto;
+    left: 50%;
+    bottom: 16px;
+    transform: translateX(-50%);
+    width: min(720px, calc(100% - 32px));
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 12px;
+    padding: 8px 8px 8px 8px;
+    border-radius: 32px;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    box-shadow: 0 12px 40px -12px rgba(0, 0, 0, 0.45);
+  }
+
+  .ticket-side:has(.note-composer, .ticket-notes, .recorder-error) {
+    border-radius: 22px;
+  }
+
+  .ticket-what,
+  .ticket-change > strong,
+  .ticket-change-hint,
+  .ticket-change-row .key,
+  .ticket-asked {
+    display: none;
+  }
+
+  .ticket-notes {
+    order: -1;
+    flex-basis: 100%;
+    margin: 0;
+    padding: 6px 8px 0;
+  }
+
+  .ticket-change {
+    flex: 1;
+    min-width: 0;
+    flex-direction: row;
+    align-items: center;
+    padding: 0;
+    border-top: 0;
+  }
+
+  .ticket-change:has(.note-composer, .recorder-error) {
+    order: -1;
+    flex-basis: 100%;
+    flex-direction: column;
+    align-items: stretch;
+    padding: 4px 6px 0;
+  }
+
+  .ticket-change.revising > strong {
+    display: block;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+
+  .ticket-change.revising .ticket-spinner {
+    order: -1;
+  }
+
+  .ticket-change.revising .ticket-change-row {
+    min-width: 0;
+  }
+
+  .ticket-change.revising .ticket-change-status {
+    display: none;
+  }
+
+  .ticket-change .recorder {
+    flex-direction: row;
+    min-width: 0;
+  }
+
+  .ticket-change .recorder-text > span,
+  .ticket-change .capture-hint {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ticket-publish {
+    width: auto;
+    flex-shrink: 0;
+    margin-left: auto;
+    height: 46px;
+    font-size: 14px;
+  }
+}
+
+/* ------------------------------------------------------------ done
+   After publishing: a calm full page, and on to the next ticket. */
+
+.ticket-done {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  text-align: center;
+  animation: rise 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.ticket-done-check {
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--ok-soft);
+  color: var(--rec);
+  font-size: 36px;
+  font-weight: 800;
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--rec) 40%, transparent);
+}
+
+.ticket-done-title {
+  margin: 0;
+  font-size: clamp(30px, 4vw, 40px);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+
+.ticket-done-sub {
+  margin: -6px 0 6px;
+  max-width: 34em;
+  font-size: 15px;
+  color: var(--muted);
+}
+
+.ticket-done-view {
+  font-size: 13px;
 }

@@ -1,6 +1,6 @@
 import { Config, Context, Effect, FileSystem, Layer, Path, Schema, Semaphore } from "effect"
 import { SessionNotFound } from "../src/domain/Api.ts"
-import { clearCount, reference, Session, type SessionSummary } from "../src/domain/Session.ts"
+import { clearCount, isBusy, reference, Session, type SessionSummary } from "../src/domain/Session.ts"
 
 export const StoredSession = Schema.Struct({
   ...Session.fields,
@@ -61,10 +61,9 @@ export class SessionStore extends Context.Service<SessionStore, {
           Effect.flatMap(decode),
           Effect.catch(() => new SessionNotFound({ id }))
         )
-        const withoutInterruptedRun: StoredSession =
-          session.agent.status === "grilling" || session.agent.status === "drafting"
-            ? { ...session, agent: { ...session.agent, status: "idle", activity: [] } }
-            : session
+        const withoutInterruptedRun: StoredSession = isBusy(session.agent)
+          ? { ...session, agent: { ...session.agent, status: "idle", activity: [] } }
+          : session
         cache.set(id, withoutInterruptedRun)
         return withoutInterruptedRun
       })
