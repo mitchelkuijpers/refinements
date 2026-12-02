@@ -48,8 +48,8 @@ const scriptedChecklist = (language: Language, round: number): Checklist => {
     )),
     scope: clear(t(
       language,
-      "Iedereen in de sessie mag een antwoord aanpassen; Sanne gebruikt het als eerste.",
-      "Anyone in the session may change an answer; Sanne uses it first."
+      "Iedereen in de sessie mag een antwoord aanpassen; support gebruikt het als eerste.",
+      "Anyone in the session may change an answer; support uses it first."
     )),
     outOfScope: clear(t(
       language,

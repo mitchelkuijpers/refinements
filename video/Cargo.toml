@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 fframes = { git = "https://github.com/dmtrkovalenko/fframes", rev = "356429f82b16cc0d7e615e1ee8305a43ba672435", features = ["compile-time-svgtree", "cli"] }
+serde_json = "1"
 
 [target.'cfg(not(windows))'.dependencies]
 fframes = { git = "https://github.com/dmtrkovalenko/fframes", rev = "356429f82b16cc0d7e615e1ee8305a43ba672435", features = ["h264", "libav-agree-gpl"] }

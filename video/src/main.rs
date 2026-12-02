@@ -5,7 +5,7 @@
 ))]
 use fframes_dylib as _;
 use fframes::{CombinedMediaProvider, EncoderOptions, MediaDirectory, MediaProvider, RenderOptions, StaticMediaProvider, cli};
-use refinements_demo::{ RefinementsDemoMedia, RefinementsDemoVideo };
+use refinements_demo::{RefinementsDemoMedia, RefinementsDemoVideo, Recording};
 use fframes::cli::clap; // the derive below expands to `clap::...`
 use std::process::ExitCode;
 
@@ -27,8 +27,12 @@ fn main() -> ExitCode {
         .expect("video/clips is missing: run `pnpm record:demo` in the repository first");
     let clips = clips_dir.process_media_source().expect("clips");
     let all_media = CombinedMediaProvider::from([&media as &dyn MediaProvider, &clips as &dyn MediaProvider]);
+    // The lengths of the clips and the seconds of the moments the video cuts and zooms on.
+    let marks = std::fs::read_to_string(clips_folder.join("marks.json"))
+        .expect("video/clips/marks.json is missing: run `pnpm record:demo` in the repository first");
+    let recording = Recording::from_json(&marks).expect("video/clips/marks.json");
     let title = args.app.title.clone();
-    let video = RefinementsDemoVideo::new(&media, &title);
+    let video = RefinementsDemoVideo::new(&media, &title, &recording);
 
     cli::new(
         &video,
