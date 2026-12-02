@@ -88,7 +88,9 @@ const main = Effect.gen(function*() {
           yield* HttpServer.HttpServer
           yield* Console.log(`Refinements ${url} · ${providerName(provider)}${demo ? " (demo)" : ""}`)
           yield* Console.log(`Settings    ${configFile}`)
-          if (!signedIn) yield* Console.log(`            not signed in: ${signInHint(provider)} there, or try --demo`)
+          if (!signedIn) {
+            yield* Console.log(`            not signed in: ${signInHint(provider)} in the file above, or try --demo`)
+          }
           if (flags.open) {
             const opener = process.platform === "darwin"
               ? "open"

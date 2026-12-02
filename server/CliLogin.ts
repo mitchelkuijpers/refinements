@@ -41,10 +41,20 @@ const tokenSetting = (name: string) =>
     Effect.orElseSucceed(() => Option.none<Redacted.Redacted>())
   )
 
+const withoutSettingsTokens = {
+  GITLAB_TOKEN: undefined,
+  GITLAB_ACCESS_TOKEN: undefined,
+  OAUTH_TOKEN: undefined,
+  GITHUB_TOKEN: undefined,
+  GH_TOKEN: undefined
+}
+
 const cli = Effect.fnUntraced(function*(command: string, args: ReadonlyArray<string>) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   return yield* Effect.gen(function*() {
-    const handle = yield* spawner.spawn(ChildProcess.make(command, args, { stdin: "ignore" }))
+    const handle = yield* spawner.spawn(
+      ChildProcess.make(command, args, { stdin: "ignore", env: withoutSettingsTokens, extendEnv: true })
+    )
     const [stdout, code] = yield* Effect.all(
       [handle.stdout.pipe(Stream.decodeText(), Stream.mkString), handle.exitCode],
       { concurrency: "unbounded" }
@@ -199,7 +209,7 @@ export const makeHttpClient = Effect.fnUntraced(function*(network: Network) {
   const dispatcher = yield* Effect.acquireRelease(
     Effect.sync(() =>
       Option.match(network.proxy, {
-        onSome: (uri) => new ProxyAgent({ uri, requestTls: tls, proxyTls: tls }),
+        onSome: (uri) => new ProxyAgent({ uri, requestTls: tls }),
         onNone: () =>
           new EnvHttpProxyAgent({
             connect: tls,
@@ -216,16 +226,21 @@ export const makeHttpClient = Effect.fnUntraced(function*(network: Network) {
   return yield* NodeHttpClient.makeUndici.pipe(Effect.provideService(NodeHttpClient.Dispatcher, followingRedirects))
 })
 
-export const gitNetwork = Effect.fnUntraced(function*(network: Network) {
+export interface GitNetwork {
+  readonly settings: ReadonlyArray<readonly [string, string]>
+  readonly env: Record<string, string>
+}
+
+export const gitNetwork = Effect.fnUntraced(function*(network: Network): Effect.fn.Return<GitNetwork> {
   const proxies = yield* environmentProxies
-  const config = [
-    ...Option.match(network.proxy, { onNone: () => [], onSome: (proxy) => ["-c", `http.proxy=${proxy}`] }),
-    ...Option.match(network.caCertFile, { onNone: () => [], onSome: (file) => ["-c", `http.sslCAInfo=${file}`] }),
-    ...(network.skipTlsVerify ? ["-c", "http.sslVerify=false"] : [])
+  const settings: Array<readonly [string, string]> = [
+    ...Option.match(network.proxy, { onNone: () => [], onSome: (proxy) => [["proxy", proxy] as const] }),
+    ...Option.match(network.caCertFile, { onNone: () => [], onSome: (file) => [["sslCAInfo", file] as const] }),
+    ...(network.skipTlsVerify ? [["sslVerify", "false"] as const] : [])
   ]
   const env: Record<string, string> = {}
   if (Option.isSome(proxies.httpProxy)) env.HTTP_PROXY = proxies.httpProxy.value
   if (Option.isSome(proxies.httpsProxy)) env.HTTPS_PROXY = proxies.httpsProxy.value
   if (Option.isSome(proxies.noProxy)) env.NO_PROXY = proxies.noProxy.value
-  return { config, env }
+  return { settings, env }
 })

@@ -67,6 +67,7 @@ export const resolveProvider = Effect.gen(function*() {
 
 export class IssueTracker extends Context.Service<IssueTracker, {
   readonly provider: Provider
+  readonly host: string
   readonly configured: boolean
   readonly labels: Labels
   readonly fetchIssue: (reference: string) => Effect.Effect<Issue, IssueTrackerError>

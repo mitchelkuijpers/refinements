@@ -187,7 +187,9 @@ export const layer = Layer.effect(
       const response = yield* call(request, token.value)
       if (response.status !== 401 || !(yield* login.renewToken(token.value))) return response
       const renewed = yield* login.token
-      return Option.isSome(renewed) ? yield* call(request, renewed.value) : response
+      if (Option.isNone(renewed)) return response
+      yield* Effect.ignore(response.text)
+      return yield* call(request, renewed.value)
     })
 
     const refused = (response: HttpClientResponse.HttpClientResponse) =>
@@ -301,6 +303,7 @@ export const layer = Layer.effect(
 
     return IssueTracker.of({
       provider: "github",
+      host: login.host,
       configured: login.configured,
       labels,
       fetchIssue: Effect.fn("GitHub.fetchIssue")(function*(reference) {
