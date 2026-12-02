@@ -34,6 +34,7 @@ const FocusHeading = Mount.make("FocusHeading", {}, (page: HTMLElement) =>
     const focus = () => {
       const heading = page.querySelector<HTMLElement>("h1")
       if (heading === null) return false
+      if (document.activeElement !== null && document.activeElement !== document.body) return true
       heading.setAttribute("tabindex", "-1")
       heading.focus()
       return true

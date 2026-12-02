@@ -61,12 +61,13 @@ export class Recorder extends Context.Service<Recorder, {
       ) ?? ""
 
     const open = Effect.tryPromise({
-      try: async (): Promise<Microphone> => {
+      try: async (signal): Promise<Microphone> => {
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 }
         })
         let context: AudioContext | undefined
         try {
+          if (signal.aborted) throw new DOMException("The microphone is no longer needed.", "AbortError")
           const type = mimeType()
           const recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined)
           const chunks: Array<Blob> = []
@@ -93,12 +94,14 @@ export class Recorder extends Context.Service<Recorder, {
         })
     })
 
-    const start = Effect.suspend(() => {
-      release()
-      return open
-    }).pipe(Effect.map((microphone) => {
-      active = microphone
-    }))
+    const start = Effect.uninterruptibleMask((restore) =>
+      Effect.suspend(() => {
+        release()
+        return restore(open)
+      }).pipe(Effect.map((microphone) => {
+        active = microphone
+      }))
+    )
 
     const stopOf = (microphone: Microphone, onStopped: () => void) =>
       Effect.callback<Recording, RecorderError>((resume) => {
@@ -141,7 +144,9 @@ export class Recorder extends Context.Service<Recorder, {
         })
       )
 
-    const capture = Effect.acquireRelease(open, (microphone) => Effect.sync(() => close(microphone))).pipe(
+    const capture = Effect.uninterruptibleMask((restore) =>
+      restore(open).pipe(Effect.tap((microphone) => Effect.addFinalizer(() => Effect.sync(() => close(microphone)))))
+    ).pipe(
       Effect.map((microphone): Capture => {
         let live = true
         return {

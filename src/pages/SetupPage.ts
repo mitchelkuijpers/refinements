@@ -20,6 +20,8 @@ export const SetupPageMessage = UiSchema.TaggedEnum({
   ClickedCheckAgain: {},
   SucceededCheckSetup: {},
   FailedCheckSetup: { message: Schema.String },
+  CompletedCheckStored: {},
+  LoadedSetup: {},
   PickedLanguage: { language: Language },
   ClickedStart: {},
   SucceededSaveLanguage: {},
@@ -63,10 +65,22 @@ export class SaveLanguage extends Command.Service<SaveLanguage>()("setup/SaveLan
   }))
 }
 
+export class RefreshConfig extends Command.Service<RefreshConfig>()("setup/RefreshConfig", {
+  invalidates: () => [GetConfig]
+}) {
+  static readonly layer = this.toLayer(Effect.succeed(() => Effect.void))
+}
+
 const checkSetup = () =>
   CheckSetup.make().pipe(Command.match({
     onSuccess: () => SetupPageMessage.SucceededCheckSetup(),
     onFailure: (error) => SetupPageMessage.FailedCheckSetup({ message: error.message })
+  }))
+
+const checkStored = () =>
+  CheckSetup.make().pipe(Command.match({
+    onSuccess: () => SetupPageMessage.CompletedCheckStored(),
+    onFailure: () => SetupPageMessage.CompletedCheckStored()
   }))
 
 const saveLanguage = (language: Language) =>
@@ -143,6 +157,7 @@ const SetupPageModel = Schema.Struct({
   copyFailed: Schema.NullOr(Schema.String),
   starting: Schema.Boolean,
   saving: Schema.Boolean,
+  checking: Schema.Boolean,
   error: Schema.NullOr(Schema.String)
 })
 type Model = typeof SetupPageModel.Type
@@ -273,7 +288,11 @@ export const SetupPageNoDeps = Html.component({
   model: SetupPageModel,
   message: SetupPageMessage,
   queries: {
-    setup: { query: GetSetup, args: () => ({}) }
+    setup: {
+      query: GetSetup,
+      args: () => ({}),
+      onChange: (result) => AsyncResult.isSuccess(result) ? SetupPageMessage.LoadedSetup() : undefined
+    }
   },
   restore: (model) => ({
     ...model,
@@ -281,6 +300,7 @@ export const SetupPageNoDeps = Html.component({
     micLevel: 0,
     starting: false,
     saving: false,
+    checking: false,
     copied: null,
     copyFailed: null
   })
@@ -294,6 +314,7 @@ export const SetupPageNoDeps = Html.component({
     copyFailed: null,
     starting: false,
     saving: false,
+    checking: false,
     error: null
   }),
   update: ($, message) => {
@@ -304,11 +325,16 @@ export const SetupPageNoDeps = Html.component({
         ? AppNavigation.Home.push().pipe(Command.asNoop)
         : Router.push(AppRoute, $.props.returnTo).pipe(Command.asNoop)
     return SetupPageMessage.match(message, {
-      ClickedCheckAgain: () => $.evolve({ error: null }).run(checkSetup()),
-      SucceededCheckSetup: () => $.evolve({ starting: false }),
-      FailedCheckSetup: ({ message }) => $.evolve({ starting: false, error: message }),
+      ClickedCheckAgain: () =>
+        $.model.saving || $.model.starting || $.model.checking
+          ? $.model
+          : $.evolve({ checking: true, error: null }).run(checkSetup()),
+      SucceededCheckSetup: () => $.evolve({ starting: false, checking: false }),
+      FailedCheckSetup: ({ message }) => $.evolve({ starting: false, checking: false, error: message }),
+      CompletedCheckStored: () => $.evolve({ checking: false }),
+      LoadedSetup: () => $.run(RefreshConfig.make()),
       PickedLanguage: ({ language }) => {
-        if ($.model.saving || $.model.starting) return $.model
+        if ($.model.saving || $.model.starting || $.model.checking) return $.model
         return setup !== null && setup.language !== null
           ? language === setup.language
             ? $.evolve({ language: null, error: null })
@@ -316,12 +342,12 @@ export const SetupPageNoDeps = Html.component({
           : $.evolve({ language })
       },
       ClickedStart: () => {
-        if ($.model.saving || $.model.starting) return $.model
+        if ($.model.saving || $.model.starting || $.model.checking) return $.model
         if (setup === null || !(setup.demo || setup.tracker.signedIn)) return $.model
         if (setup.language === null || setup.language !== chosen) {
           return $.evolve({ starting: true, saving: true, error: null }).run(saveLanguage(chosen))
         }
-        if ($.props.gated) return $.evolve({ starting: true, error: null }).run(checkSetup())
+        if ($.props.gated) return $.evolve({ starting: true, checking: true, error: null }).run(checkSetup())
         return $.run(goBack())
       },
       SucceededSaveLanguage: () =>
@@ -333,8 +359,9 @@ export const SetupPageNoDeps = Html.component({
           starting: false,
           saving: false,
           error: message,
+          checking: true,
           language: setup !== null && setup.language !== null ? null : $.model.language
-        }),
+        }).run(checkStored()),
       ClickedTestMicrophone: () =>
         busyMic($.model.mic) ? $.model : $.evolve({ mic: "starting", micText: "", micLevel: 0 }),
       SucceededStartMicrophone: () => $.model.mic === "starting" ? $.evolve({ mic: "listening" }) : $.model,
@@ -439,19 +466,24 @@ const Checklist = (
                 ? "The language Claude asks its questions and writes the ticket in. You can change it per ticket."
                 : "Changes are saved right away. You can still change it per ticket."
             ),
-            LanguageToggle(h, language, (language) => SetupPageMessage.PickedLanguage({ language }), saving)
+            LanguageToggle(
+              h,
+              language,
+              (language) => SetupPageMessage.PickedLanguage({ language }),
+              saving || model.checking
+            )
           )
         ]
       })
     ),
     model.error !== null && h.p.class("setup-error").attr("role", "alert").children(model.error),
     h.div.class("setup-actions").children(
-      h.button.class("button primary large").attr("type", "button").disabled(!signedIn || saving)
+      h.button.class("button primary large").attr("type", "button").disabled(!signedIn || saving || model.checking)
         .on("click", SetupPageMessage.ClickedStart()).children(
           model.starting ? h.span.class("spinner") : null,
           firstVisit || gated ? "Start refining" : "Back to refining"
         ),
-      h.button.class("button large").attr("type", "button").disabled(checking)
+      h.button.class("button large").attr("type", "button").disabled(checking || saving)
         .on("click", SetupPageMessage.ClickedCheckAgain()).children("Check again")
     ),
     !signedIn &&
@@ -531,7 +563,7 @@ const TrackerRow = (h: H, setup: Setup, copied: CopyState, copy: (text: string) 
     " on ",
     other.host,
     ": ",
-    other.signedIn ? ["signed in ", ...Through(h, other)] : "not signed in"
+    !other.signedIn ? "not signed in" : other.through === null ? "signed in" : ["signed in ", ...Through(h, other)]
   )
 
   if (tracker.signedIn) {
@@ -697,6 +729,7 @@ export const SetupPage = SetupPageNoDeps.pipe(
     Layer.mergeAll(
       CheckSetup.layer,
       SaveLanguage.layer,
+      RefreshConfig.layer,
       CopyCommand.layer,
       WaitAfterCopy.layer,
       GetSetup.layer

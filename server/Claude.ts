@@ -488,7 +488,7 @@ const layerLive = Layer.effect(
             }
           })
         )
-        yield* Effect.addFinalizer(() => Effect.sync(() => session.close()))
+        yield* Effect.addFinalizer(() => Effect.ignore(Effect.try(() => session.close())))
         const info = yield* Effect.tryPromise(() => session.accountInfo())
         return { answered: true, status: statusOf(info) } satisfies Probe
       }).pipe(
@@ -514,29 +514,33 @@ const layerLive = Layer.effect(
         )
       )
 
-    const loginBeforeApiKey = Effect.gen(function*() {
-      const login = yield* account(withoutApiKey)
-      const throughLogin = (status: ClaudeStatus): Credentials => ({ status, env: withoutApiKey, throughApiKey: false })
-      if (Option.isNone(withApiKey) || !login.answered) return throughLogin(login.status)
-      if (login.status.ready) {
-        return throughLogin({ ready: true, detail: `${login.status.detail} ANTHROPIC_API_KEY is set but not used.` })
-      }
-      const keyed = yield* account(withApiKey.value)
-      return { status: keyed.status, env: withApiKey.value, throughApiKey: true } satisfies Credentials
-    })
+    const loginBeforeApiKey = (lastThroughApiKey: Option.Option<Credentials>) =>
+      Effect.gen(function*() {
+        const login = yield* account(withoutApiKey)
+        const throughLogin = (status: ClaudeStatus): Credentials => ({
+          status,
+          env: withoutApiKey,
+          throughApiKey: false
+        })
+        if (Option.isNone(withApiKey) || !login.answered) return throughLogin(login.status)
+        if (login.status.ready) {
+          return throughLogin({ ready: true, detail: `${login.status.detail} ANTHROPIC_API_KEY is set but not used.` })
+        }
+        if (Option.isSome(lastThroughApiKey)) return lastThroughApiKey.value
+        const keyed = yield* account(withApiKey.value)
+        return { status: keyed.status, env: withApiKey.value, throughApiKey: true } satisfies Credentials
+      })
 
     const known = yield* Ref.make(Option.none<Credentials>())
     const oneProbeAtATime = yield* Semaphore.make(1)
-    const found = (stillGood: (credentials: Credentials) => boolean) =>
-      Effect.gen(function*() {
-        const cached = yield* Ref.get(known)
-        if (Option.isSome(cached) && stillGood(cached.value)) return cached.value
-        const fresh = yield* loginBeforeApiKey
-        yield* Ref.set(known, Option.some(fresh))
-        return fresh
-      }).pipe(oneProbeAtATime.withPermits(1))
-    const credentials = found((last) => last.status.ready)
-    const status = Effect.map(found((last) => last.status.ready && !last.throughApiKey), (last) => last.status)
+    const credentials = Effect.gen(function*() {
+      const ready = Option.filter(yield* Ref.get(known), (last) => last.status.ready)
+      if (Option.isSome(ready) && !ready.value.throughApiKey) return ready.value
+      const fresh = yield* loginBeforeApiKey(ready)
+      yield* Ref.set(known, Option.some(fresh))
+      return fresh
+    }).pipe(oneProbeAtATime.withPermits(1))
+    const status = Effect.map(credentials, (last) => last.status)
     yield* Effect.forkScoped(status)
 
     const run = <A>(
@@ -550,10 +554,13 @@ const layerLive = Layer.effect(
         yield* Effect.addFinalizer(() => Effect.sync(() => abort.abort()))
         const env = Option.isNone(withApiKey) ? withoutApiKey : (yield* credentials).env
         let agentSessionId: string | undefined
-        const result = yield* Stream.fromAsyncIterable(
-          query({ prompt, options: { ...options, env, model, abortController: abort } }),
-          (cause) => new ClaudeError({ message: hideApiKey(cause instanceof Error ? cause.message : String(cause)) })
-        ).pipe(
+        const stopped = (cause: unknown) =>
+          new ClaudeError({ message: hideApiKey(cause instanceof Error ? cause.message : String(cause)) })
+        const messages = yield* Effect.try({
+          try: () => query({ prompt, options: { ...options, env, model, abortController: abort } }),
+          catch: stopped
+        })
+        const result = yield* Stream.fromAsyncIterable(messages, stopped).pipe(
           Stream.tap((message) => {
             if ("session_id" in message && typeof message.session_id === "string") agentSessionId = message.session_id
             return onMessage(message)

@@ -52,7 +52,8 @@ export class Hex extends Context.Service<Hex, {
           const handle = yield* spawner.spawn(ChildProcess.make(file, args)).pipe(
             Effect.mapError((): HexProblem => ({
               state: "not-installed",
-              message: `Can't find the hex CLI (${file}). Install Hex in Applications, or set HEX_BIN.`
+              message:
+                `Can't find the hex CLI (${file}). Install Hex in Applications, or set HEX_BIN in the settings file and restart.`
             }))
           )
           const [stdout, stderr, code] = yield* Effect.all(
