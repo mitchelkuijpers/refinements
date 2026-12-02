@@ -1,4 +1,6 @@
-# Every pull request and every push to main: typecheck, lint, format check and build.
+# Every pull request and every push to main: typecheck, lint, format check and
+# build, then every end-to-end check, whose screenshots and transcripts are kept
+# as the run's test-results artifact.
 name: CI
 
 on:
@@ -20,3 +22,20 @@ jobs:
       - run: pnpm lint
       - run: pnpm format:check
       - run: pnpm build
+
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm verify
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results
+          path: test-results/
+          if-no-files-found: error

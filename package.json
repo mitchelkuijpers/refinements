@@ -27,6 +27,7 @@
     "verify:github": "node scripts/verify-github.ts",
     "verify:decisions": "node scripts/verify-decisions.ts",
     "verify:setup": "node scripts/verify-setup.ts",
+    "verify": "pnpm verify:explanations && pnpm verify:github && pnpm verify:decisions && pnpm verify:setup && pnpm verify:transcription",
     "lint": "effect-tsgo oxlint --type-aware --deny-warnings",
     "format": "dprint fmt",
     "format:check": "dprint check"
