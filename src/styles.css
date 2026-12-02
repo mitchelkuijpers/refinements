@@ -639,6 +639,11 @@ a.ref:hover {
   color: var(--rec);
 }
 
+.banner.warn {
+  background: var(--mid-soft);
+  color: var(--mid);
+}
+
 .session-grid {
   display: grid;
   grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
@@ -818,6 +823,85 @@ a.ref:hover {
   font-weight: 650;
   letter-spacing: 0.01em;
   color: var(--ink);
+}
+
+.pill-mid {
+  background: var(--mid-soft);
+  color: var(--mid);
+}
+
+.decision-list {
+  list-style: none;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.decision {
+  position: relative;
+  padding-left: 16px;
+  animation: rise 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.decision::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 2px;
+  width: 2px;
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--ok) 55%, var(--line));
+}
+
+.decision.proposed::before {
+  background: color-mix(in oklab, var(--mid) 60%, var(--line));
+}
+
+.decision.rejected::before,
+.decision.replaced::before {
+  background: var(--line);
+}
+
+.decision-text {
+  margin: 0 0 4px;
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.decision.rejected .decision-text,
+.decision.replaced .decision-text {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.decision-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.decision-meta a,
+.decision-differs a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.decision-differs {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--mid);
+}
+
+.decision-actions {
+  display: flex;
+  gap: 12px;
+  margin-top: 4px;
 }
 
 /* ------------------------------------------------------------ stage & recorder */
@@ -1356,6 +1440,32 @@ a.ref:hover {
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+}
+
+.publish-review {
+  margin-top: 16px;
+  padding: 16px 18px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+
+.publish-review ol {
+  margin: 8px 0;
+  padding-left: 20px;
+  font-size: 14px;
+}
+
+.publish-review li {
+  margin: 3px 0;
+}
+
+.publish-review p {
+  margin: 6px 0 0;
+}
+
+.publish-review-warn {
+  color: var(--mid);
 }
 
 .draft-editor {

@@ -15,7 +15,12 @@ export const Issue = Schema.Struct({
   description: Schema.String,
   labels: Schema.Array(Schema.String),
   author: Schema.String,
-  comments: Schema.Array(Schema.Struct({ author: Schema.String, body: Schema.String }))
+  comments: Schema.Array(Schema.Struct({
+    author: Schema.String,
+    body: Schema.String,
+    at: Schema.optionalKey(Schema.String),
+    url: Schema.optionalKey(Schema.String)
+  }))
 })
 export type Issue = typeof Issue.Type
 
@@ -54,6 +59,27 @@ export const Question = Schema.Struct({
 })
 export type Question = typeof Question.Type
 
+export const CommentSource = Schema.Struct({
+  author: Schema.String,
+  at: Schema.NullOr(Schema.String),
+  url: Schema.NullOr(Schema.String)
+})
+export type CommentSource = typeof CommentSource.Type
+
+export const DecisionStatus = Schema.Literals(["proposed", "accepted", "rejected"])
+export type DecisionStatus = typeof DecisionStatus.Type
+
+export const Decision = Schema.Struct({
+  id: Schema.String,
+  text: Schema.String,
+  questionId: Schema.NullOr(Schema.String),
+  fromComment: Schema.NullOr(CommentSource),
+  differsFrom: Schema.NullOr(Schema.Struct({ comment: CommentSource, note: Schema.String })),
+  replacedBy: Schema.NullOr(Schema.String),
+  status: DecisionStatus
+})
+export type Decision = typeof Decision.Type
+
 export const AgentStatus = Schema.Literals(["idle", "grilling", "drafting", "failed"])
 export type AgentStatus = typeof AgentStatus.Type
 
@@ -81,8 +107,10 @@ export const Session = Schema.Struct({
   language: Language,
   transcript: Schema.Array(Segment),
   questions: Schema.Array(Question),
+  decisions: Schema.optionalKey(Schema.Array(Decision)),
   agent: Agent,
   draft: Schema.NullOr(Draft),
+  draftDecisions: Schema.optionalKey(Schema.Array(Schema.Struct({ id: Schema.String, text: Schema.String }))),
   publishedAt: Schema.NullOr(Schema.String),
   capture: Schema.optionalKey(Schema.NullOr(Capture))
 })
@@ -115,5 +143,45 @@ export class ApiError extends Schema.TaggedError<ApiError, { readonly brand: uni
 export const SessionsTag = Query.Tag("sessions")
 
 export const isBusy = (agent: Agent) => agent.status === "grilling" || agent.status === "drafting"
+
+export const decisionsOf = (session: Session): ReadonlyArray<Decision> => session.decisions ?? []
+
+export const replacementOf = (session: Session, decision: Decision) =>
+  decision.replacedBy === null
+    ? undefined
+    : decisionsOf(session).find((d) => d.id === decision.replacedBy && d.status === "accepted")
+
+export const liveDecisions = (session: Session) =>
+  decisionsOf(session).filter((d) => d.status === "accepted" && replacementOf(session, d) === undefined)
+
+export const decisionSnapshot = (session: Session) => liveDecisions(session).map(({ id, text }) => ({ id, text }))
+
+export const draftDecisionChanges = (session: Session) => {
+  if (session.draft === null || session.draftDecisions === undefined) return 0
+  const before = new Map(session.draftDecisions.map((d) => [d.id, d.text]))
+  const now = decisionSnapshot(session)
+  const addedOrChanged = now.filter((d) => before.get(d.id) !== d.text).length
+  const removed = session.draftDecisions.filter((d) => !now.some((n) => n.id === d.id)).length
+  return addedOrChanged + removed
+}
+
+export const DECISIONS_MARKER = "<!-- refinements:decisions -->"
+
+export const isEarlierRefinement = (comment: { readonly body: string }) => comment.body.includes(DECISIONS_MARKER)
+
+export const sameComment = (a: CommentSource, b: CommentSource) =>
+  a.url !== null && b.url !== null ? a.url === b.url : a.author === b.author && a.at === b.at
+
+export const commentNumber = (session: Session, source: CommentSource) =>
+  session.issue.comments.findIndex((c) =>
+    sameComment({ author: c.author, at: c.at ?? null, url: c.url ?? null }, source)
+  ) + 1
+
+export const shortDate = (iso: string, language: Language) =>
+  new Date(iso).toLocaleDateString(language === "nl" ? "nl-NL" : "en-GB", {
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC"
+  })
 
 export const reference = (issue: Issue) => `${issue.projectPath}#${issue.iid}`

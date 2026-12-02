@@ -52,6 +52,8 @@ const GitHubIssue = Schema.Struct({
 
 const GitHubComment = Schema.Struct({
   body: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  created_at: Schema.String,
+  html_url: Schema.String,
   user: User
 })
 
@@ -309,7 +311,12 @@ export const layer = Layer.effect(
           description: issue.body ?? "",
           labels: labelNames(issue),
           author: issue.user?.login ?? "ghost",
-          comments: comments.map((c) => ({ author: c.user?.login ?? "ghost", body: c.body ?? "" }))
+          comments: comments.map((c) => ({
+            author: c.user?.login ?? "ghost",
+            body: c.body ?? "",
+            at: c.created_at,
+            url: c.html_url
+          }))
         }
       }),
       updateIssue: Effect.fn("GitHub.updateIssue")(function*(projectPath, iid, draft) {

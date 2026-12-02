@@ -1,7 +1,7 @@
 import { Effect, Layer } from "effect"
 import type { Triage } from "../src/domain/Project.ts"
 import { providerName } from "../src/domain/Provider.ts"
-import type { Draft, Language, Session } from "../src/domain/Session.ts"
+import { type Draft, isEarlierRefinement, type Language, liveDecisions, type Session } from "../src/domain/Session.ts"
 import { Claude, type GrillOutput, type OnActivity, type TriageInput } from "./Claude.ts"
 
 const pretend = (onActivity: OnActivity, lines: ReadonlyArray<string>) =>
@@ -35,8 +35,23 @@ const grill = (session: Session, onActivity: OnActivity) =>
       "Searching for “session” in src",
       round === 1 ? "Reading src/pages/sessions/SessionPage.ts" : "Reading server/Refinements.ts"
     ])
+    const decision = { comment: null, differsFromComment: null, differsNote: null, replaces: null }
+    const fromAnswers = session.questions
+      .filter((q) => q.round === round - 1 && q.status === "answered")
+      .map((q) => ({
+        ...decision,
+        decision: session.transcript.filter((s) => s.questionId === q.id).map((s) => s.text).join(" "),
+        question: `q:${q.id}`
+      }))
+    const fromComments = round === 1
+      ? session.issue.comments.flatMap((c, i) =>
+        isEarlierRefinement(c) ? [] : [{ ...decision, decision: c.body, question: null, comment: i + 1 }]
+      )
+      : []
+    const decisions = [...fromComments, ...fromAnswers]
     const output: GrillOutput = round === 1
       ? {
+        decisions,
         readiness: 35,
         readinessNote: t(
           language,
@@ -90,6 +105,7 @@ const grill = (session: Session, onActivity: OnActivity) =>
       }
       : round === 2
       ? {
+        decisions,
         readiness: 70,
         readinessNote: t(language, "Nog één ding over de grenzen.", "One more thing about the limits."),
         questions: [
@@ -120,6 +136,7 @@ const grill = (session: Session, onActivity: OnActivity) =>
         ]
       }
       : {
+        decisions,
         readiness: 90,
         readinessNote: t(language, "Klaar om te schrijven.", "Ready to write."),
         questions: []
@@ -137,6 +154,7 @@ const draft = (session: Session, onActivity: OnActivity) =>
         const said = session.transcript.filter((s) => s.questionId === q.id).map((s) => s.text).join(" ")
         return `- **${q.text}** ${said}`
       })
+    const decided = liveDecisions(session).map((d) => `- ${d.text}`)
     const output: Draft = {
       title: session.issue.title,
       description: [
@@ -145,6 +163,9 @@ const draft = (session: Session, onActivity: OnActivity) =>
         "",
         `## ${t(language, "Besproken", "Discussed")}`,
         ...(answers.length > 0 ? answers : [t(language, "- Nog niets beantwoord.", "- Nothing answered yet.")]),
+        "",
+        `## ${t(language, "Besluiten", "Decisions")}`,
+        ...(decided.length > 0 ? decided : [t(language, "- Nog niets besloten.", "- Nothing decided yet.")]),
         "",
         `## ${t(language, "Acceptatiecriteria", "Acceptance criteria")}`,
         `- [ ] ${t(language, "Werkt zoals hierboven besproken.", "Works as discussed above.")}`,

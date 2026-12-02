@@ -1,7 +1,7 @@
 import { Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api"
 import { Backlog, Project, Triage } from "./Project.ts"
-import { Config, Draft, Language, Session, SessionSummary } from "./Session.ts"
+import { Config, DecisionStatus, Draft, Language, Session, SessionSummary } from "./Session.ts"
 
 export class BadRequest extends Schema.TaggedError<BadRequest, { readonly brand: unique symbol }>()("BadRequest", {
   message: Schema.String
@@ -137,6 +137,12 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
     params: { ...sessionId, question: Schema.String },
     success: Session,
     error: SessionNotFound
+  }))
+  .add(HttpApiEndpoint.put("decision", "/sessions/:id/decisions/:decision", {
+    params: { ...sessionId, decision: Schema.String },
+    payload: Schema.Struct({ text: Schema.String, status: DecisionStatus }),
+    success: Session,
+    error: [SessionNotFound, BadRequest]
   }))
   .add(HttpApiEndpoint.put("language", "/sessions/:id/language", {
     params: sessionId,
