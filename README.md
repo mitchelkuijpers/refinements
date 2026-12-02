@@ -71,9 +71,9 @@ Sign in with `glab auth login` or `gh auth login`. The first run creates `~/.con
 Run `refinements` inside a git checkout and it opens on that project's tickets. It reads the `origin` remote (or the first remote) and works out the tracker:
 
 1. github.com and `*.ghe.com` are GitHub, gitlab.com is GitLab;
-2. otherwise the CLI that is logged in to that host (`gh` or `glab`);
-3. otherwise a `.gitlab-ci.yml` or `.github/workflows` in the checkout;
-4. otherwise `gitlab` or `github` in the host name.
+2. otherwise a `.gitlab-ci.yml` or `.github/workflows` in the checkout;
+3. otherwise `gitlab` or `github` in the host name;
+4. otherwise the CLI that is logged in to that host (`gh` or `glab`).
 
 The tracker then talks to that host, and the browser opens on the project instead of the list; **Change** still shows them all. Claude reads a fresh clone, not your working copy. An `ISSUE_TRACKER`, `GITLAB_URL` or `GITHUB_URL` that points elsewhere wins: the startup output says so and you get the full list. `refinements --no-project` ignores the checkout.
 

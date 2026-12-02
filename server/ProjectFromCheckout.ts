@@ -81,15 +81,17 @@ const providerOf = Effect.fnUntraced(function*(host: string, root: string): Effe
 > {
   if (host === "github.com" || host.endsWith(".ghe.com")) return verdict("github", "its host")
   if (host === "gitlab.com") return verdict("gitlab", "its host")
-  const cli = yield* knownTo(host)
-  if (Option.isSome(cli)) {
-    return verdict(cli.value, `${cli.value === "github" ? "gh" : "glab"} is logged in to its host`)
-  }
   const ci = yield* ciConfig(root)
   if (Option.isSome(ci)) {
     return verdict(ci.value, `its ${ci.value === "github" ? "GitHub Actions" : "GitLab CI"} config`)
   }
-  return Option.flatMap(byName(host), (provider) => verdict(provider, "its host name"))
+  const named = byName(host)
+  if (Option.isSome(named)) return verdict(named.value, "its host name")
+  const cli = yield* knownTo(host)
+  return Option.flatMap(
+    cli,
+    (provider) => verdict(provider, `${provider === "github" ? "gh" : "glab"} is logged in to its host`)
+  )
 })
 
 const settingHost = (name: string) =>
