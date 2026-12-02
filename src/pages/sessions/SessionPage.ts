@@ -47,7 +47,7 @@ const questionIdOf = (target: string) => (target === DISCUSSION ? null : target)
 const BARS = 48
 const SHOWN_FRAGMENTS = 3
 const PREVIEW_CHARS = 280
-const FRESH_FOR = "6 seconds"
+const FRESH_MS = 6000
 
 export const ApiAction = UiSchema.TaggedEnum({
   Grill: {},
@@ -56,7 +56,7 @@ export const ApiAction = UiSchema.TaggedEnum({
   Skip: { questionId: Schema.String },
   ChangeLanguage: { language: Language },
   Publish: {},
-  CancelCapture: {},
+  CancelCapture: { questionId: Schema.NullOr(Schema.String) },
   AddNote: { text: Schema.String, questionId: Schema.NullOr(Schema.String) },
   UpdateDecision: { decisionId: Schema.String, text: Schema.String, status: DecisionStatus }
 })
@@ -106,8 +106,12 @@ export const SessionPageMessage = UiSchema.TaggedEnum({
   ClickedCancelDecision: {},
   ToggledFragment: { segmentId: Schema.String },
   ToggledAllFragments: {},
+  TimedFresh: { segmentId: Schema.String, until: Schema.Finite },
   ExpiredFresh: { segmentId: Schema.String },
-  ReceivedSession: { captureId: Schema.NullOr(Schema.String) }
+  ReceivedSession: {
+    captureId: Schema.NullOr(Schema.String),
+    captured: Schema.Array(Schema.Struct({ segmentId: Schema.String, captureId: Schema.String }))
+  }
 })
 
 const addedDiscussion = (session: Session) => {
@@ -191,7 +195,7 @@ export class ImportCapture extends Command.Service<ImportCapture>()("session/Imp
   static readonly layer = this.toLayer(Effect.gen(function*() {
     const api = yield* Api
     return ({ captureId, id, questionId }) =>
-      api.importCapture(id).pipe(
+      api.importCapture(id, captureId).pipe(
         Effect.match({
           onSuccess: () => SessionPageMessage.CheckedCapture(),
           onFailure: (error: ApiError) =>
@@ -241,7 +245,7 @@ export class RunAction extends Command.Service<RunAction>()("session/RunAction",
           onFailure: (error) =>
             SessionPageMessage.FailedRunAction({
               message: error.message,
-              target: action._tag === "AddNote" ? targetOf(action.questionId) : null
+              target: action._tag === "AddNote" || action._tag === "CancelCapture" ? targetOf(action.questionId) : null
             })
         })
       )
@@ -264,7 +268,11 @@ const SessionPageModel = Schema.Struct({
   issueOpen: Schema.NullOr(Schema.Boolean),
   explanationClosed: Schema.NullOr(Schema.String),
   editingDecision: Schema.NullOr(Schema.Struct({ id: Schema.String, text: Schema.String })),
-  fresh: Schema.Array(Schema.String),
+  fresh: Schema.Array(Schema.Struct({
+    segmentId: Schema.String,
+    until: Schema.NullOr(Schema.Finite),
+    phase: Schema.Literals(["new", "restored", "resumed"])
+  })),
   ownCaptures: Schema.Array(Schema.String),
   sawSession: Schema.Boolean,
   grillStarted: Schema.Boolean,
@@ -290,12 +298,21 @@ const SessionPageDef = Html.component({
       onChange: (result) =>
         AsyncResult.isSuccess(result)
           ? SessionPageMessage.ReceivedSession({
-            captureId: result.value.capture && result.value.capture.questionId === null ? result.value.capture.id : null
+            captureId: result.value.capture && result.value.capture.questionId === null
+              ? result.value.capture.id
+              : null,
+            captured: discussionOf(result.value).flatMap((s) =>
+              s.captureId === undefined ? [] : [{ segmentId: s.id, captureId: s.captureId }]
+            )
           })
           : undefined
     },
     config: { query: GetConfig, args: () => ({}) }
-  }
+  },
+  restore: (model) => ({
+    ...model,
+    fresh: model.fresh.map((m) => ({ ...m, phase: "restored" as const }))
+  })
 })
 
 const CHECK_EVERY_MS = 2000
@@ -316,11 +333,22 @@ const engineOf = ($: { readonly queries: { readonly config: AsyncResult.AsyncRes
 
 const discussionOf = (session: Session) => session.transcript.filter((s) => s.kind === "discussion")
 
-const isFresh = (model: Model) => (segment: Segment) =>
-  model.fresh.includes(segment.id) ||
-  (segment.captureId !== undefined && model.ownCaptures.includes(segment.captureId))
+type Mark = Model["fresh"][number]
 
-const freshIdsOf = (model: Model, session: Session) => discussionOf(session).filter(isFresh(model)).map((s) => s.id)
+const marked = (marks: ReadonlyArray<Mark>, segmentId: string): ReadonlyArray<Mark> =>
+  marks.some((m) => m.segmentId === segmentId) ? marks : [...marks, { segmentId, until: null, phase: "new" }]
+
+const markedOf = (model: Model, session: Session) =>
+  discussionOf(session).flatMap((segment) => {
+    const mark = model.fresh.find((m) => m.segmentId === segment.id)
+    return mark === undefined ? [] : [{ segment, mark }]
+  })
+
+const freshIdsOf = (model: Model, session: Session) =>
+  markedOf(model, session).filter(({ mark }) => mark.phase !== "restored").map(({ segment }) => segment.id)
+
+const announcedOf = (model: Model, session: Session) =>
+  markedOf(model, session).filter(({ mark }) => mark.phase === "new").map(({ segment }) => segment)
 
 const grillEverStarted = (model: Model, session: Session) =>
   model.grillStarted || session.questions.length > 0 || session.agent.status === "grilling" ||
@@ -402,6 +430,15 @@ const SessionView = SessionPageDef.fragment((h, model: Model, session: Session) 
       enabled: model.composing === null && model.editing === null && model.editingDecision === null
     }).pipe(Mount.map(() => SessionPageMessage.PressedSpace()))
   ).children(
+    h.div.class("visually-hidden").attrs({
+      "aria-live": "polite",
+      "aria-relevant": "additions",
+      "aria-atomic": "false"
+    }).children(
+      announcedOf(model, session).map((segment) =>
+        h.p.key(segment.id).children(`Added to the discussion: ${segment.text.slice(0, 120)}`)
+      )
+    ),
     h.header.class("session-header").children(
       h.div.class("session-heading").children(
         h.a.class("back").attr("href", AppRoute.Repo.href({ params: { "*": session.issue.projectPath } })).children(
@@ -842,11 +879,6 @@ const DiscussionFragments = SessionPageDef.fragment((
   const fresh = freshIdsOf(model, session)
   const shown = model.allFragments ? fragments : fragments.slice(0, SHOWN_FRAGMENTS)
   return h.div.class("fragments").children(
-    h.div.class("visually-hidden").attrs({ role: "status", "aria-live": "polite" }).children(
-      [...fragments].reverse().filter((s) => fresh.includes(s.id)).map((segment) =>
-        h.p.key(segment.id).children(`Added to the discussion: ${segment.text.slice(0, 120)}`)
-      )
-    ),
     fragments.length === 0
       ? h.p.class("fragments-empty muted small").children(
         `Everything you say shows up here, as ${transcriberName(engineOf(h) ?? "hex")} transcribes it.`
@@ -1242,7 +1274,7 @@ export const SessionPageNoDeps = SessionPageDef.make({
     ClickedStopRecording: ($) => $.combine(stopRecording),
     ClickedCancelRecording: ($) => $.evolve({ recording: null, levels: [] }).run(CancelRecording.make()),
     SucceededTranscribe: ($, { added }) =>
-      $.evolve({ transcribing: null, levels: [], fresh: (ids) => added === null ? ids : [...ids, added] }),
+      $.evolve({ transcribing: null, levels: [], fresh: (marks) => added === null ? marks : marked(marks, added) }),
     FailedTranscribe: ($, { message, target }) =>
       $.evolve({ transcribing: null, levels: [], ...failed(message, target) }),
     SucceededStartCapture: ($, { captureId }) =>
@@ -1276,7 +1308,7 @@ export const SessionPageNoDeps = SessionPageDef.make({
             captureId: null
           }
           : null
-      }).run(run($.props.id, ApiAction.CancelCapture()))
+      }).run(run($.props.id, ApiAction.CancelCapture({ questionId: capture.questionId })))
     },
     ClickedType: ($, { target }) => $.evolve({ composing: target, note: "" }),
     UpdatedNote: ($, { text }) => $.evolve({ note: text }),
@@ -1335,7 +1367,8 @@ export const SessionPageNoDeps = SessionPageDef.make({
       )
     },
     ClickedCancelDecision: ($) => $.evolve({ editingDecision: null }),
-    SucceededRunAction: ($, { added }) => added === null ? $.model : $.evolve({ fresh: (ids) => [...ids, added] }),
+    SucceededRunAction: ($, { added }) =>
+      added === null ? $.model : $.evolve({ fresh: (marks) => marked(marks, added) }),
     FailedRunAction: ($, { message, target }) => $.evolve(failed(message, target)),
     ClickedDismissError: ($) => $.evolve({ error: null }),
     ToggledFragment: ($, { segmentId }) =>
@@ -1343,17 +1376,35 @@ export const SessionPageNoDeps = SessionPageDef.make({
         expandedFragments: (ids) => ids.includes(segmentId) ? ids.filter((id) => id !== segmentId) : [...ids, segmentId]
       }),
     ToggledAllFragments: ($) => $.evolve({ allFragments: (all) => !all }),
+    TimedFresh: ($, { segmentId, until }) =>
+      $.evolve({
+        fresh: (marks) =>
+          marks.map((m) =>
+            m.segmentId === segmentId ? { segmentId, until, phase: m.phase === "restored" ? "resumed" : m.phase } : m
+          )
+      }),
     ExpiredFresh: ($, { segmentId }) => {
       const captureId = sessionOf($)?.transcript.find((s) => s.id === segmentId)?.captureId
       return $.evolve({
-        fresh: (ids) => ids.filter((id) => id !== segmentId),
+        fresh: (marks) => marks.filter((m) => m.segmentId !== segmentId),
         ownCaptures: (ids) => ids.filter((id) => id !== captureId)
       })
     },
-    ReceivedSession: ($, { captureId }) =>
-      $.model.sawSession
-        ? $.model
-        : $.evolve({ sawSession: true, ownCaptures: (ids) => captureId === null ? ids : [...ids, captureId] }),
+    ReceivedSession: ($, { captureId, captured }) => {
+      const own = $.model.sawSession || captureId === null || $.model.ownCaptures.includes(captureId)
+        ? $.model.ownCaptures
+        : [...$.model.ownCaptures, captureId]
+      const fresh = captured.filter((c) => own.includes(c.captureId))
+        .reduce((marks, c) => marked(marks, c.segmentId), $.model.fresh)
+      return $.evolve({
+        sawSession: true,
+        fresh,
+        ownCaptures: own.filter((id) =>
+          id === captureId ||
+          captured.some((c) => c.captureId === id && fresh.some((m) => m.segmentId === c.segmentId))
+        )
+      })
+    },
     PressedSpace: ($) => {
       const session = sessionOf($)
       if (
@@ -1367,12 +1418,19 @@ export const SessionPageNoDeps = SessionPageDef.make({
     }
   },
   subscriptions: ({ model, queries }) => [
-    ...(AsyncResult.isSuccess(queries.session) ? freshIdsOf(model, queries.session.value) : []).map((id) =>
+    ...(AsyncResult.isSuccess(queries.session) ? markedOf(model, queries.session.value) : []).map(({ mark }) =>
       Subscription.make(
-        `fresh:${id}`,
-        id,
-        (segmentId) =>
-          Stream.fromEffect(Effect.sleep(FRESH_FOR).pipe(Effect.as(SessionPageMessage.ExpiredFresh({ segmentId }))))
+        `fresh:${mark.segmentId}`,
+        [mark.segmentId, mark.until, mark.phase === "restored"],
+        ([segmentId, until, restored]) =>
+          Stream.fromEffect(Effect.gen(function*() {
+            const now = yield* Effect.clockWith((clock) => clock.currentTimeMillis)
+            if (until === null) return SessionPageMessage.TimedFresh({ segmentId, until: now + FRESH_MS })
+            if (until <= now) return SessionPageMessage.ExpiredFresh({ segmentId })
+            if (restored) return SessionPageMessage.TimedFresh({ segmentId, until })
+            yield* Effect.sleep(until - now)
+            return SessionPageMessage.ExpiredFresh({ segmentId })
+          }))
       )
     ),
     AsyncResult.isSuccess(queries.session) && queries.session.value.capture &&
