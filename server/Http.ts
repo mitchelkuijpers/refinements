@@ -39,7 +39,7 @@ const SessionsLive = HttpApiBuilder.group(RefinementsApi, "sessions", (handlers)
           questionId: query.question ?? null
         }))
       .handle("startCapture", ({ params, payload }) => refinements.startCapture(params.id, payload.question))
-      .handle("importCapture", ({ params }) => refinements.importCapture(params.id))
+      .handle("importCapture", ({ params, query }) => refinements.importCapture(params.id, query.capture))
       .handle("cancelCapture", ({ params }) => refinements.cancelCapture(params.id))
       .handle("note", ({ params, payload }) => refinements.note(params.id, payload.text, payload.question))
       .handle("grill", ({ params }) => refinements.startAgent(params.id, "grilling"))

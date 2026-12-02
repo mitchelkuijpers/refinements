@@ -63,7 +63,8 @@ export class Refinements extends Context.Service<Refinements, {
     questionId: string | null
   ) => Effect.Effect<StoredSession, SessionNotFound | BadRequest | TranscriberError>
   readonly importCapture: (
-    id: string
+    id: string,
+    captureId?: string
   ) => Effect.Effect<StoredSession, SessionNotFound | BadRequest | NoSpeech | TranscriberError>
   readonly cancelCapture: (id: string) => Effect.Effect<StoredSession, SessionNotFound>
   readonly note: (
@@ -108,7 +109,13 @@ export class Refinements extends Context.Service<Refinements, {
 
       const withSegment = Effect.fnUntraced(function*(
         session: StoredSession,
-        said: { text: string; durationMs: number; questionId: string | null; speakers?: ReadonlyArray<string> }
+        said: {
+          text: string
+          durationMs: number
+          questionId: string | null
+          speakers?: ReadonlyArray<string>
+          captureId?: string
+        }
       ) {
         const segment: Segment = {
           id: yield* store.newId,
@@ -117,7 +124,8 @@ export class Refinements extends Context.Service<Refinements, {
           questionId: said.questionId,
           text: said.text,
           durationMs: said.durationMs,
-          ...(said.speakers && said.speakers.length > 0 ? { speakers: said.speakers } : {})
+          ...(said.speakers && said.speakers.length > 0 ? { speakers: said.speakers } : {}),
+          ...(said.captureId === undefined ? {} : { captureId: said.captureId })
         }
         return {
           ...session,
@@ -471,11 +479,11 @@ export class Refinements extends Context.Service<Refinements, {
               })
         }),
 
-        importCapture: Effect.fn("Refinements.importCapture")(function*(id) {
+        importCapture: Effect.fn("Refinements.importCapture")(function*(id, captureId) {
           if (transcriber.engine !== "biscotti") return yield* recordsHere
           const session = yield* store.load(id)
           const capture = session.capture
-          if (!capture) return session
+          if (!capture || (captureId !== undefined && capture.id !== captureId)) return session
           const outcome = yield* transcriber.check(capture)
           const whileStillPending = (f: (s: StoredSession) => StoredSession | Effect.Effect<StoredSession>) =>
             store.update(id, (s) => (s.capture?.id === capture.id ? f(s) : s))
@@ -504,7 +512,8 @@ export class Refinements extends Context.Service<Refinements, {
               text,
               durationMs: outcome.durationMs,
               questionId: capture.questionId,
-              speakers
+              speakers,
+              captureId: capture.id
             })
           )
           return yield* startNextRoundOnceAllAnswered(imported, capture.questionId)

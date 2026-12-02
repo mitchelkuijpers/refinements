@@ -118,6 +118,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
   }))
   .add(HttpApiEndpoint.post("importCapture", "/sessions/:id/capture/import", {
     params: sessionId,
+    query: { capture: Schema.optionalKey(Schema.String) },
     success: Session,
     error: [SessionNotFound, BadRequest, NoSpeech, TranscriberError]
   }))

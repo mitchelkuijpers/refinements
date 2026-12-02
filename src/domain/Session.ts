@@ -34,7 +34,8 @@ export const Segment = Schema.Struct({
   questionId: Schema.NullOr(Schema.String),
   text: Schema.String,
   durationMs: Schema.Finite,
-  speakers: Schema.optionalKey(Schema.Array(Schema.String))
+  speakers: Schema.optionalKey(Schema.Array(Schema.String)),
+  captureId: Schema.optionalKey(Schema.String)
 })
 export type Segment = typeof Segment.Type
 
