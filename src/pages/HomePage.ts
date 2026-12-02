@@ -1,3 +1,4 @@
+import { transcriberName } from "#domain/Capture"
 import type { Project } from "#domain/Project"
 import { tokenSetting } from "#domain/Provider"
 import { ApiError, Session, SessionsTag, type SessionSummary } from "#domain/Session"
@@ -146,9 +147,15 @@ export const HomePageNoDeps = Html.component({
           )
       ),
       model.error !== null && h.p.class("error").attr("role", "alert").children(model.error),
-      config !== null && !config.hexAvailable &&
-        h.p.class("pick-warning").attr("title", config.hexDetail).children(
-          "Hex isn't running: start it to record answers."
+      config !== null && !config.transcriber.available &&
+        h.p.class("pick-warning").attr("title", config.transcriber.detail).children(
+          config.transcriber.engine === "biscotti"
+            ? "Biscotti isn't answering: start it and switch on its MCP server (Settings → General → MCP) to record answers."
+            : "Hex isn't running: start it to record answers."
+        ),
+      config !== null && config.transcriber.available && config.transcriber.engine !== "hex" &&
+        h.p.class("pick-engine").attr("title", config.transcriber.detail).children(
+          `Recording and transcribing with ${transcriberName(config.transcriber.engine)}, with speaker labels.`
         )
     )
   }

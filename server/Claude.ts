@@ -115,7 +115,9 @@ const systemAppend = (provider: Provider, language: Language) =>
 You are facilitating a backlog refinement for a software team. The team sits
 around one laptop and talks about a ${providerName(provider)} issue; their speech is transcribed
 by a local speech-to-text model, so expect transcription errors and mixed
-Dutch and English, and read it charitably.
+Dutch and English, and read it charitably. When the paragraphs of a passage
+start with a name and a colon, the recorder labelled who was speaking; a
+name like "Speaker 1" is a voice it could not put a name to.
 
 Your job is to "grill" the team: ask the questions that make the ticket ready
 to build. Ground every question in the actual code base in your working

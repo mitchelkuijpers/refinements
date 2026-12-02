@@ -801,6 +801,25 @@ a.ref:hover {
   white-space: pre-wrap;
 }
 
+.turns {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.turn {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.speaker {
+  margin-right: 0.5em;
+  font-size: 0.86em;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  color: var(--ink);
+}
+
 /* ------------------------------------------------------------ stage & recorder */
 
 .stage {
@@ -922,6 +941,44 @@ a.ref:hover {
   display: flex;
   align-items: center;
   gap: 10px;
+  font-size: 13px;
+}
+
+.record-button.elsewhere {
+  background: color-mix(in oklab, var(--rec) 14%, transparent);
+  box-shadow: none;
+  cursor: default;
+}
+
+.record-button.elsewhere .rec-dot {
+  width: 14px;
+  height: 14px;
+}
+
+.record-button.warning {
+  background: var(--ink-2);
+  color: var(--paper);
+  box-shadow: none;
+  cursor: default;
+  font-family: var(--serif);
+  font-size: 26px;
+}
+
+.recorder.compact .record-button.warning {
+  font-size: 18px;
+}
+
+.recorder.capture .recorder-row {
+  margin-top: 4px;
+}
+
+.capture-hint {
+  max-width: 46ch;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.capture-cancel {
   font-size: 13px;
 }
 
@@ -1244,6 +1301,10 @@ a.ref:hover {
   font-size: 14.5px;
   color: var(--ink-2);
   white-space: pre-wrap;
+}
+
+.answers blockquote > p {
+  margin: 0;
 }
 
 .question-actions {
