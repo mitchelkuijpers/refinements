@@ -2,6 +2,7 @@ amends "hk:/Config.pkl"
 
 local format = new Step {
   glob = List("**/*.ts", "**/*.tsx", "**/*.js", "**/*.jsx", "**/*.json", "**/*.md")
+  exclude = List("repos/**")
   check = "pnpm exec dprint check --allow-no-files {{files}}"
   fix = "pnpm exec dprint fmt --allow-no-files {{files}}"
 }
