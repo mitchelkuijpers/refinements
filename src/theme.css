@@ -828,3 +828,410 @@ body {
     color: #d14343;
   }
 }
+
+/* ------------------------------------------------------------ talk
+   Before the grill: the issue is the page, read while the team talks. The
+   recorder and what was said stay beside it; on a narrow window they
+   become a bar at the bottom. */
+
+.talk-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 700px) 300px;
+  justify-content: center;
+  gap: 56px;
+  align-items: start;
+}
+
+.talk-issue {
+  min-width: 0;
+  animation: rise 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.talk-crumbs {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font: 500 13px var(--mono);
+  color: var(--muted);
+}
+
+.talk-crumbs a {
+  text-decoration: none;
+  color: inherit;
+}
+
+.talk-crumbs a:hover {
+  color: var(--green);
+}
+
+.talk-crumbs .back {
+  display: inline;
+  margin: 0;
+}
+
+.talk-title {
+  font-size: clamp(30px, 3.2vw, 38px);
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+  margin: 16px 0 12px;
+  overflow-wrap: anywhere;
+}
+
+.talk-issue .labels {
+  margin-bottom: 24px;
+}
+
+.talk-issue .label-chip {
+  font-size: 12px;
+  background: var(--surface-2);
+}
+
+.talk-issue .markdown {
+  font-size: 16px;
+  line-height: 1.65;
+}
+
+.talk-issue .comments {
+  margin-top: 36px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.talk-issue .comment {
+  font-size: 15px;
+  margin-bottom: 18px;
+}
+
+.talk-issue .comment .markdown {
+  font-size: 15px;
+}
+
+.talk-side {
+  position: sticky;
+  top: 84px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-height: calc(100vh - 104px);
+}
+
+.talk-panels {
+  display: contents;
+}
+
+.talk-lang {
+  align-self: flex-end;
+}
+
+.segmented.short button {
+  padding: 5px 11px;
+  font-size: 12px;
+}
+
+body:has(.session.talk) .topbar {
+  background: color-mix(in oklab, var(--paper) 88%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.talk-recorder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 22px 16px 18px;
+  border-radius: 20px;
+  background: var(--surface-2);
+}
+
+.talk-type-busy {
+  font-size: 13px;
+}
+
+.talk-side .recorder {
+  flex-direction: column;
+  text-align: center;
+  gap: 10px;
+}
+
+.talk-side .recorder:not(.compact) .record-button {
+  --size: 76px;
+}
+
+.talk-side .recorder-text {
+  align-items: center;
+  gap: 4px;
+}
+
+.talk-side .recorder-text strong {
+  font-size: 15px;
+}
+
+.talk-side .recorder-live {
+  width: 100%;
+  align-items: center;
+}
+
+.talk-side .waveform {
+  width: 100%;
+  height: 32px;
+  justify-content: center;
+}
+
+.talk-side .recorder-row {
+  justify-content: center;
+}
+
+.talk-side .timer {
+  margin-right: 0;
+}
+
+.talk-hint {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.talk-hint kbd {
+  font: 11px var(--mono);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 0 5px;
+}
+
+.talk-last {
+  display: none;
+}
+
+.talk-side .recorder-error {
+  margin: 0;
+}
+
+.talk-side .note-composer textarea {
+  font-size: 14px;
+}
+
+.talk-fragments {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.talk-side .fragments {
+  padding-top: 0;
+  border-top: 0;
+  gap: 10px;
+}
+
+.talk-side .fragment {
+  padding: 10px 12px;
+}
+
+.talk-side .fragment-text {
+  font-size: 14px;
+}
+
+.talk-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.talk-grill {
+  flex: 1;
+  height: 46px;
+  font-size: 15px;
+}
+
+.talk-count {
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font: 500 13px var(--sans);
+  padding: 6px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.talk-count:hover {
+  background: var(--surface-2);
+}
+
+.narrow-only {
+  display: none;
+}
+
+@media (max-width: 1100px) {
+  .talk-grid {
+    grid-template-columns: minmax(0, 1fr) 260px;
+    gap: 36px;
+  }
+}
+
+@media (max-width: 900px) {
+  .session.talk {
+    padding-bottom: 150px;
+  }
+
+  .talk-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .narrow-only {
+    display: initial;
+  }
+
+  .wide-only {
+    display: none;
+  }
+
+  .talk-side {
+    position: fixed;
+    z-index: 20;
+    top: auto;
+    left: 50%;
+    bottom: 16px;
+    transform: translateX(-50%);
+    width: min(720px, calc(100% - 32px));
+    max-height: none;
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 12px 8px 8px;
+    border-radius: 32px;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    box-shadow: 0 12px 40px -12px rgba(0, 0, 0, 0.45);
+  }
+
+  .talk-recorder {
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    background: none;
+  }
+
+  .talk-side .recorder {
+    flex-direction: row;
+    text-align: left;
+    gap: 12px;
+  }
+
+  .talk-side .recorder:not(.compact) .record-button {
+    --size: 48px;
+  }
+
+  .talk-side .record-button .icon {
+    width: 20px;
+    height: 20px;
+  }
+
+  .talk-side .record-button.warning {
+    font-size: 20px;
+  }
+
+  .talk-side .record-button.stop::before,
+  .talk-side .record-button.stop::after {
+    inset: -4px;
+  }
+
+  .talk-side .recorder-text {
+    align-items: flex-start;
+    min-width: 0;
+    gap: 0;
+  }
+
+  .talk-side .recorder-text strong {
+    font-size: 14px;
+  }
+
+  .talk-side .recorder-text > span,
+  .talk-side .capture-hint {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .talk-last {
+    display: block;
+    font-size: 13px;
+    color: var(--muted);
+  }
+
+  .talk-last ~ .talk-hint {
+    display: none;
+  }
+
+  .talk-side .recorder-live {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .talk-side .waveform {
+    flex: 1;
+    min-width: 0;
+    height: 26px;
+  }
+
+  .talk-side .recorder.capture .recorder-row {
+    margin-top: 0;
+    justify-content: flex-start;
+  }
+
+  .talk-panels {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: calc(100% + 10px);
+  }
+
+  .talk-panels > * {
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    box-shadow: 0 12px 40px -12px rgba(0, 0, 0, 0.45);
+  }
+
+  .talk-side .recorder-error {
+    border-radius: 18px;
+  }
+
+  .talk-side .note-composer {
+    padding: 12px;
+  }
+
+  .talk-fragments {
+    display: none;
+    max-height: min(380px, 55vh);
+    padding: 16px 18px;
+  }
+
+  .talk-side.fragments-open .talk-fragments {
+    display: block;
+  }
+
+  .talk-actions {
+    flex-shrink: 0;
+  }
+
+  .talk-grill {
+    flex: none;
+    height: 40px;
+    font-size: 14px;
+  }
+}
+
+@media (max-width: 560px) {
+  .talk-side .talk-type,
+  .talk-side .recorder-text > span {
+    display: none;
+  }
+}
