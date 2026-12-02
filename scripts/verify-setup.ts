@@ -643,11 +643,22 @@ const browserSession = async (settings: Record<string, string>) => {
       (window as unknown as { __tracks: Array<MediaStreamTrack> }).__tracks.map((track) => track.readyState)
     )
   const settle = (ms = 600) => page.waitForTimeout(ms)
+  const idle = () =>
+    page.waitForFunction(
+      () => {
+        const check = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Check again")
+        const toggle = document.querySelectorAll("[role='radio'][aria-disabled='true']")
+        return check !== undefined && !check.disabled && toggle.length === 0
+      },
+      undefined,
+      { timeout: 15_000 }
+    )
   return {
     base,
     page,
     tracks,
     settle,
+    idle,
     stubs,
     shot,
     seen,
@@ -1042,6 +1053,7 @@ const verifyBrowserSaved = async () => {
     await new Promise<void>((resolve) => (releaseSave = resolve))
     await route.continue()
   })
+  await t.idle()
   await dutch.click()
   await t.seen(".setup-row", "Saving…")
   check(
@@ -1077,17 +1089,19 @@ const verifyBrowserSaved = async () => {
   )
   await page.unroute("**/api/setup/language")
 
+  await t.idle()
   await dutch.focus()
   await page.keyboard.press("ArrowRight")
-  await t.seen(".setup-row", "Saved")
-  await t.settle()
+  await t.settle(100)
+  await t.idle()
   check(
     "the arrow keys move the language selection and the focus",
     (await english.getAttribute("aria-checked")) === "true" &&
       await page.evaluate(() => document.activeElement?.textContent === "English")
   )
   await page.keyboard.press("ArrowLeft")
-  await t.settle()
+  await t.settle(100)
+  await t.idle()
   check("…both ways", (await dutch.getAttribute("aria-checked")) === "true")
 
   const setupWith = async (change: (setup: Setup) => Setup) => {
