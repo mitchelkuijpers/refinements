@@ -639,6 +639,11 @@ a.ref:hover {
   color: var(--rec);
 }
 
+.banner.warn {
+  background: var(--mid-soft);
+  color: var(--mid);
+}
+
 .session-grid {
   display: grid;
   grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
@@ -1435,6 +1440,32 @@ a.ref:hover {
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+}
+
+.publish-review {
+  margin-top: 16px;
+  padding: 16px 18px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+
+.publish-review ol {
+  margin: 8px 0;
+  padding-left: 20px;
+  font-size: 14px;
+}
+
+.publish-review li {
+  margin: 3px 0;
+}
+
+.publish-review p {
+  margin: 6px 0 0;
+}
+
+.publish-review-warn {
+  color: var(--mid);
 }
 
 .draft-editor {

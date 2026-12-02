@@ -14,12 +14,16 @@ import {
   type CommentSource,
   type Config as AppConfig,
   type Decision,
+  decisionSnapshot,
   decisionsOf,
   type DecisionStatus,
   type Draft,
+  isEarlierRefinement,
   type Language,
   type Question,
   reference,
+  replacementOf,
+  sameComment,
   type Segment
 } from "../src/domain/Session.ts"
 import { Claude, type GrillOutput } from "./Claude.ts"
@@ -136,11 +140,32 @@ export class Refinements extends Context.Service<Refinements, {
             const c = n === null ? undefined : s.issue.comments[n - 1]
             return c ? { author: c.author, at: c.at ?? null, url: c.url ?? null } : null
           }
+          const fromEarlierRefinement = (n: number | null) => {
+            const c = n === null ? undefined : s.issue.comments[n - 1]
+            return c === undefined || isEarlierRefinement(c)
+          }
           let decisions = [...decisionsOf(s)]
+          const currentHead = (id: string | null) => {
+            const seen = new Set<string>()
+            let head = decisions.find((d) => d.id === id)
+            while (head !== undefined && head.replacedBy !== null && !seen.has(head.id)) {
+              seen.add(head.id)
+              const next = decisions.find((d) => d.id === head!.replacedBy && d.status === "accepted")
+              if (next === undefined) break
+              head = next
+            }
+            return head
+          }
           for (const d of found) {
             if (d.decision.trim() === "") continue
+            if (d.comment !== null && fromEarlierRefinement(d.comment)) continue
             const questionId = bare(d.question, "q")
             const fromComment = comment(d.comment)
+            if (
+              fromComment && decisions.some((e) => e.fromComment !== null && sameComment(e.fromComment, fromComment))
+            ) {
+              continue
+            }
             const differs = comment(d.differsFromComment)
             const decision: Decision = {
               id: yield* store.newId,
@@ -151,7 +176,8 @@ export class Refinements extends Context.Service<Refinements, {
               replacedBy: null,
               status: fromComment ? "proposed" : "accepted"
             }
-            const replaces = bare(d.replaces, "d")
+            const replaced = currentHead(bare(d.replaces, "d"))
+            const replaces = replaced !== undefined && replaced.status !== "rejected" ? replaced.id : null
             decisions = [
               ...decisions.map((old) => (old.id === replaces ? { ...old, replacedBy: decision.id } : old)),
               decision
@@ -202,6 +228,7 @@ export class Refinements extends Context.Service<Refinements, {
           return yield* store.update(id, (s) => ({
             ...s,
             draft: output,
+            draftDecisions: decisionSnapshot(current),
             agentSessionId,
             agent: { ...s.agent, status: "idle" as const, activity: [], error: null }
           }))
@@ -422,8 +449,12 @@ export class Refinements extends Context.Service<Refinements, {
         updateDecision: Effect.fn("Refinements.updateDecision")(function*(id, decisionId, { status, text }) {
           if (text.trim() === "") return yield* new BadRequest({ message: "A decision needs some text." })
           const session = yield* store.load(id)
-          if (!decisionsOf(session).some((d) => d.id === decisionId)) {
-            return yield* new BadRequest({ message: "That decision doesn't exist." })
+          const decision = decisionsOf(session).find((d) => d.id === decisionId)
+          if (decision === undefined) return yield* new BadRequest({ message: "That decision doesn't exist." })
+          if (replacementOf(session, decision) !== undefined) {
+            return yield* new BadRequest({
+              message: "A later decision replaced this one. Change that one instead."
+            })
           }
           return yield* store.update(id, (s) => ({
             ...s,

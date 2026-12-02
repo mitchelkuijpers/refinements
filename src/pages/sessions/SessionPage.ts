@@ -8,14 +8,17 @@ import {
   decisionsOf,
   DecisionStatus,
   Draft,
+  draftDecisionChanges,
   isBusy,
   Language,
+  liveDecisions,
   type Question,
   reference,
   replacementOf,
   type Segment,
   type Session,
-  SessionsTag
+  SessionsTag,
+  shortDate
 } from "#domain/Session"
 import { GetConfig } from "#queries/GetConfig"
 import { GetSession } from "#queries/GetSession"
@@ -398,7 +401,8 @@ const IssuePanel = SessionPageDef.fragment((h, session: Session, open: boolean) 
           session.issue.comments.map((comment, index) =>
             h.div.key(String(index)).class("comment").children(
               h.strong(comment.author),
-              comment.at !== undefined && h.span.class("muted small").children(` · ${shortDate(comment.at)}`),
+              comment.at !== undefined &&
+                h.span.class("muted small").children(` · ${shortDate(comment.at, session.language)}`),
               Markdown(h, comment.body)
             )
           )
@@ -407,10 +411,8 @@ const IssuePanel = SessionPageDef.fragment((h, session: Session, open: boolean) 
   )
 )
 
-const shortDate = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" })
-
-const CommentLink = SessionPageDef.fragment((h, comment: CommentSource) => {
-  const label = comment.at === null ? comment.author : `${comment.author}, ${shortDate(comment.at)}`
+const CommentLink = SessionPageDef.fragment((h, comment: CommentSource, language: Language) => {
+  const label = comment.at === null ? comment.author : `${comment.author}, ${shortDate(comment.at, language)}`
   return comment.url === null
     ? h.span.children(label)
     : h.a.attrs({ href: comment.url, target: "_blank", rel: "noreferrer" }).children(label)
@@ -472,7 +474,7 @@ const DecisionItem = SessionPageDef.fragment((h, model: Model, session: Session,
       : h.p.class("decision-text").children(decision.text),
     h.div.class("decision-meta").children(
       decision.fromComment !== null
-        ? h.span.children("From ", CommentLink(h, decision.fromComment))
+        ? h.span.children("From ", CommentLink(h, decision.fromComment, session.language))
         : question !== undefined
         ? h.span.attr("title", question.text).children("From an answer")
         : h.span.children("Decided in the room"),
@@ -483,7 +485,7 @@ const DecisionItem = SessionPageDef.fragment((h, model: Model, session: Session,
     decision.differsFrom !== null &&
       h.p.class("decision-differs").children(
         "Differs from ",
-        CommentLink(h, decision.differsFrom.comment),
+        CommentLink(h, decision.differsFrom.comment, session.language),
         decision.differsFrom.note === "" ? "" : `: ${decision.differsFrom.note}`
       ),
     editing === null &&
@@ -843,6 +845,7 @@ const QuestionCard = SessionPageDef.fragment(
 const DraftSection = SessionPageDef.fragment((h, model: Model, session: Session, busy: boolean) => {
   const drafting = session.agent.status === "drafting"
   const canDraft = session.transcript.length > 0
+  const draftChanges = draftDecisionChanges(session)
   return h.section.class("draft").children(
     session.publishedAt !== null && model.editing === null &&
       h.div.class("published").children(
@@ -880,6 +883,16 @@ const DraftSection = SessionPageDef.fragment((h, model: Model, session: Session,
       : model.editing !== null
       ? DraftEditor(h, model.editing)
       : h.article.class("card draft-card").children(
+        draftChanges > 0 &&
+          h.div.class("banner warn").attr("role", "status").children(
+            h.span(
+              `Decisions changed since this ticket was written (${draftChanges} ${
+                draftChanges === 1 ? "change" : "changes"
+              }). Rewrite it, or publish anyway if you already fixed the description.`
+            ),
+            h.button.class("button small").attr("type", "button").disabled(busy)
+              .on("click", SessionPageMessage.ClickedDraft()).children("Rewrite")
+          ),
         h.h3.class("draft-title").children(session.draft.title),
         Markdown(h, session.draft.description),
         h.div.class("draft-actions").children(
@@ -912,10 +925,35 @@ const DraftSection = SessionPageDef.fragment((h, model: Model, session: Session,
                 session.publishedAt === null ? `Publish to ${providerName(session.issue.provider)}` : "Publish again"
               )
         ),
+        model.confirmPublish && PublishReview(h, session, draftChanges),
         h.p.class("muted small").children(
           "Publishing replaces the issue's title and description, adds the decisions and the full transcript as a comment and moves it to ready-for-development."
         )
       )
+  )
+})
+
+const PublishReview = SessionPageDef.fragment((h, session: Session, draftChanges: number) => {
+  const decisions = liveDecisions(session)
+  const proposed = decisionsOf(session).filter((d) => d.status === "proposed").length
+  return h.div.class("publish-review").children(
+    h.p.class("eyebrow").children(
+      decisions.length === 0 ? "No decisions to publish" : `Publish these ${decisions.length} decisions`
+    ),
+    decisions.length === 0
+      ? h.p.class("muted small").children("The comment only gets the questions, answers and discussion.")
+      : h.ol.children(decisions.map((d) => h.li.key(d.id).children(d.text))),
+    proposed > 0 &&
+      h.p.class("muted small").children(
+        `${proposed} ${proposed === 1 ? "proposal" : "proposals"} from comments ${
+          proposed === 1 ? "isn't" : "aren't"
+        } confirmed and ${proposed === 1 ? "stays" : "stay"} out.`
+      ),
+    draftChanges > 0 &&
+      h.p.class("small publish-review-warn").children(
+        "The description was written before the latest decision changes."
+      ),
+    h.p.class("muted small").children("Remove a wrong one in the Decisions panel before you publish.")
   )
 })
 

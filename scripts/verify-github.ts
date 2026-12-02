@@ -89,6 +89,11 @@ const issue = (number: number, extra: Record<string, unknown> = {}) => ({
   ...extra
 })
 
+const comment = (id: number, createdAt: string) => ({
+  created_at: createdAt,
+  html_url: `https://github.com/acme/app/issues/12#issuecomment-${id}`
+})
+
 try {
   await check("provider selection", async () => {
     const provider = (values: Record<string, string>) =>
@@ -147,7 +152,12 @@ try {
       path === "/repos/acme/app/issues/12"
         ? { body: issue(12, { body: null, user: null }) }
         : path === "/repos/acme/app/issues/12/comments?per_page=100"
-        ? { body: [{ body: "First", user: { login: "hubot" } }, { body: null, user: null }] }
+        ? {
+          body: [
+            { ...comment(101, "2026-11-18T14:05:00Z"), body: "First", user: { login: "hubot" } },
+            { ...comment(102, "2026-11-20T10:12:00Z"), body: null, user: null }
+          ]
+        }
         : { status: 404, body: { message: "Not Found" } }
     const fetched = await withTracker((tracker) => tracker.fetchIssue("acme/app#12"))
     assert.deepEqual(fetched, {
@@ -159,7 +169,20 @@ try {
       description: "",
       labels: ["to refine", "plain"],
       author: "ghost",
-      comments: [{ author: "hubot", body: "First" }, { author: "ghost", body: "" }]
+      comments: [
+        {
+          author: "hubot",
+          body: "First",
+          at: "2026-11-18T14:05:00Z",
+          url: "https://github.com/acme/app/issues/12#issuecomment-101"
+        },
+        {
+          author: "ghost",
+          body: "",
+          at: "2026-11-20T10:12:00Z",
+          url: "https://github.com/acme/app/issues/12#issuecomment-102"
+        }
+      ]
     })
     assert.deepEqual(calls(), [
       "GET /repos/acme/app/issues/12",
@@ -188,7 +211,7 @@ try {
       : path === "/repositories/9/issues/12"
       ? { body: issue(12, { html_url: "https://github.com/Acme/New/issues/12" }) }
       : path === "/repos/Acme/New/issues/12/comments?per_page=100"
-      ? { body: [{ body: "Moved", user: { login: "hubot" } }] }
+      ? { body: [{ ...comment(103, "2026-11-21T08:00:00Z"), body: "Moved", user: { login: "hubot" } }] }
       : path.startsWith("/repos/Acme/New/issues/12")
       ? { status: method === "POST" ? 201 : 200, body: {} }
       : { status: 404, body: { message: "Not Found" } }
@@ -199,7 +222,10 @@ try {
     assert.equal(fetched.projectPath, "Acme/New")
     assert.equal(fetched.iid, 12)
     assert.equal(fetched.webUrl, "https://github.com/Acme/New/issues/12")
-    assert.deepEqual(fetched.comments, [{ author: "hubot", body: "Moved" }])
+    assert.deepEqual(fetched.comments.map(({ author, body }) => ({ author, body })), [{
+      author: "hubot",
+      body: "Moved"
+    }])
   })
 
   await check("an issue that moved is written where it lives now", async () => {

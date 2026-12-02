@@ -1,9 +1,8 @@
 import { Effect, Layer } from "effect"
 import type { Triage } from "../src/domain/Project.ts"
 import { providerName } from "../src/domain/Provider.ts"
-import { decisionsOf, type Draft, type Language, replacementOf, type Session } from "../src/domain/Session.ts"
+import { type Draft, isEarlierRefinement, type Language, liveDecisions, type Session } from "../src/domain/Session.ts"
 import { Claude, type GrillOutput, type OnActivity, type TriageInput } from "./Claude.ts"
-import { DECISIONS_MARKER } from "./TranscriptNote.ts"
 
 const pretend = (onActivity: OnActivity, lines: ReadonlyArray<string>) =>
   Effect.forEach(lines, (line) => onActivity(line).pipe(Effect.andThen(Effect.sleep("700 millis"))), { discard: true })
@@ -46,7 +45,7 @@ const grill = (session: Session, onActivity: OnActivity) =>
       }))
     const fromComments = round === 1
       ? session.issue.comments.flatMap((c, i) =>
-        c.body.includes(DECISIONS_MARKER) ? [] : [{ ...decision, decision: c.body, question: null, comment: i + 1 }]
+        isEarlierRefinement(c) ? [] : [{ ...decision, decision: c.body, question: null, comment: i + 1 }]
       )
       : []
     const decisions = [...fromComments, ...fromAnswers]
@@ -155,9 +154,7 @@ const draft = (session: Session, onActivity: OnActivity) =>
         const said = session.transcript.filter((s) => s.questionId === q.id).map((s) => s.text).join(" ")
         return `- **${q.text}** ${said}`
       })
-    const decided = decisionsOf(session)
-      .filter((d) => d.status === "accepted" && replacementOf(session, d) === undefined)
-      .map((d) => `- ${d.text}`)
+    const decided = liveDecisions(session).map((d) => `- ${d.text}`)
     const output: Draft = {
       title: session.issue.title,
       description: [

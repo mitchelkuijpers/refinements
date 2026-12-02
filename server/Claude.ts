@@ -5,16 +5,19 @@ import { Triage } from "../src/domain/Project.ts"
 import { type Provider, providerName } from "../src/domain/Provider.ts"
 import {
   CodeRef,
+  commentNumber,
+  type Decision,
   decisionsOf,
   Draft,
+  isEarlierRefinement,
   type Issue,
   type Language,
+  liveDecisions,
   replacementOf,
   type Session
 } from "../src/domain/Session.ts"
 import { DemoMode } from "./Demo.ts"
 import type { StoredSession } from "./SessionStore.ts"
-import { DECISIONS_MARKER } from "./TranscriptNote.ts"
 
 export const GrillOutput = Schema.Struct({
   questions: Schema.Array(Schema.Struct({
@@ -221,22 +224,28 @@ decision's id in "replaces" instead of repeating the old one.
 The comments on the issue often come from people outside the room:
 colleagues, support, finance, the customer. Read them for decisions,
 constraints and facts the ticket depends on, and return each one as a
-decision with its comment number; the team confirms or rejects it. When the
+decision with its comment number; the team confirms or rejects it. Return
+every point from a comment in the same round. The decision log says which
+comment each decision came from ("from c3"): never return a comment again
+once it appears there, whether the team accepted or rejected it. When the
 team decides something that goes against a comment, set
-"differsFromComment" and say how in "differsNote". Don't return a comment
-again once it is in the decision log. A comment that contains
-${DECISIONS_MARKER} is an earlier refinement of this issue: its
-decisions stand unless the team changes them, so don't ask about them again.
+"differsFromComment" and say how in "differsNote".
+
+"Earlier refinements of this issue" holds what the team decided in earlier
+sessions. Those decisions still stand: never return them as decisions and
+don't ask about them again, unless the team brings them up. When the team
+now decides something that overrides one of them, record the new decision
+and say in "differsNote" what it changes.
 
 Write every question, reason, note, decision and explanation in ${languageName(language)}.
 `.trim()
 
-const issueContext = (session: Session) => {
+export const issueContext = (session: Session) => {
   const { issue } = session
-  const comments = issue.comments.length === 0
-    ? "(none)"
-    : issue.comments.map((c, i) => `### c${i + 1} · ${c.author}${c.at ? ` · ${c.at.slice(0, 10)}` : ""}\n${c.body}`)
-      .join("\n\n")
+  const dated = (c: Issue["comments"][number]) => `${c.author}${c.at ? ` · ${c.at.slice(0, 10)}` : ""}`
+  const numbered = issue.comments.map((c, i) => ({ c, n: i + 1 }))
+  const comments = numbered.filter(({ c }) => !isEarlierRefinement(c))
+  const earlier = numbered.filter(({ c }) => isEarlierRefinement(c))
   return [
     `# Issue ${issue.projectPath}#${issue.iid}: ${issue.title}`,
     issue.labels.length > 0 ? `Labels: ${issue.labels.join(", ")}` : "",
@@ -245,7 +254,12 @@ const issueContext = (session: Session) => {
     issue.description.trim() || "(empty)",
     "",
     "## Comments",
-    comments
+    comments.length === 0
+      ? "(none)"
+      : comments.map(({ c, n }) => `### c${n} · ${dated(c)}\n${c.body}`).join("\n\n"),
+    ...(earlier.length === 0
+      ? []
+      : ["", "## Earlier refinements of this issue", earlier.map(({ c }) => `### ${dated(c)}\n${c.body}`).join("\n\n")])
   ].join("\n")
 }
 
@@ -267,17 +281,23 @@ const skipped = (session: Session) => {
     : `\n\nThe team chose to skip these questions; don't ask them again:\n${list.join("\n")}`
 }
 
-const decisionLog = (session: Session) => {
+export const decisionLog = (session: Session) => {
   const decisions = decisionsOf(session)
+  const source = (d: Decision) => {
+    const n = d.fromComment === null ? 0 : commentNumber(session, d.fromComment)
+    return n > 0 ? ` (from c${n})` : ""
+  }
   const live = decisions.filter((d) => d.status !== "rejected" && replacementOf(session, d) === undefined)
   const rejected = decisions.filter((d) => d.status === "rejected")
   const lines = live.map((d) =>
-    `- d:${d.id}${d.status === "proposed" ? " (proposed, not confirmed yet)" : ""}: ${d.text}`
+    `- d:${d.id}${source(d)}${d.status === "proposed" ? " (proposed, not confirmed yet)" : ""}: ${d.text}`
   )
   const log = lines.length === 0 ? "(nothing decided yet)" : lines.join("\n")
   const rejectedLog = rejected.length === 0
     ? ""
-    : `\n\nThe team rejected these; don't record them again:\n${rejected.map((d) => `- ${d.text}`).join("\n")}`
+    : `\n\nThe team rejected these; don't record them again:\n${
+      rejected.map((d) => `-${source(d)} ${d.text}`).join("\n")
+    }`
   return `\n\n## Decision log\n${log}${rejectedLog}`
 }
 
@@ -296,7 +316,7 @@ ${segmentText(session, session.agentCursor ?? 0)}${skipped(session)}${decisionLo
 Check the code again where the answers raise something new, then give your next round of questions.`
 
 const confirmedDecisions = (session: Session) => {
-  const live = decisionsOf(session).filter((d) => d.status === "accepted" && replacementOf(session, d) === undefined)
+  const live = liveDecisions(session)
   return live.length === 0
     ? ""
     : `\n\n## Decisions the team confirmed\nThe ticket must follow these; they win over anything else in the transcript.\n${

@@ -110,6 +110,7 @@ export const Session = Schema.Struct({
   decisions: Schema.optionalKey(Schema.Array(Decision)),
   agent: Agent,
   draft: Schema.NullOr(Draft),
+  draftDecisions: Schema.optionalKey(Schema.Array(Schema.Struct({ id: Schema.String, text: Schema.String }))),
   publishedAt: Schema.NullOr(Schema.String),
   capture: Schema.optionalKey(Schema.NullOr(Capture))
 })
@@ -149,5 +150,38 @@ export const replacementOf = (session: Session, decision: Decision) =>
   decision.replacedBy === null
     ? undefined
     : decisionsOf(session).find((d) => d.id === decision.replacedBy && d.status === "accepted")
+
+export const liveDecisions = (session: Session) =>
+  decisionsOf(session).filter((d) => d.status === "accepted" && replacementOf(session, d) === undefined)
+
+export const decisionSnapshot = (session: Session) => liveDecisions(session).map(({ id, text }) => ({ id, text }))
+
+export const draftDecisionChanges = (session: Session) => {
+  if (session.draft === null || session.draftDecisions === undefined) return 0
+  const before = new Map(session.draftDecisions.map((d) => [d.id, d.text]))
+  const now = decisionSnapshot(session)
+  const addedOrChanged = now.filter((d) => before.get(d.id) !== d.text).length
+  const removed = session.draftDecisions.filter((d) => !now.some((n) => n.id === d.id)).length
+  return addedOrChanged + removed
+}
+
+export const DECISIONS_MARKER = "<!-- refinements:decisions -->"
+
+export const isEarlierRefinement = (comment: { readonly body: string }) => comment.body.includes(DECISIONS_MARKER)
+
+export const sameComment = (a: CommentSource, b: CommentSource) =>
+  a.url !== null && b.url !== null ? a.url === b.url : a.author === b.author && a.at === b.at
+
+export const commentNumber = (session: Session, source: CommentSource) =>
+  session.issue.comments.findIndex((c) =>
+    sameComment({ author: c.author, at: c.at ?? null, url: c.url ?? null }, source)
+  ) + 1
+
+export const shortDate = (iso: string, language: Language) =>
+  new Date(iso).toLocaleDateString(language === "nl" ? "nl-NL" : "en-GB", {
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC"
+  })
 
 export const reference = (issue: Issue) => `${issue.projectPath}#${issue.iid}`

@@ -2,13 +2,13 @@ import { turnsOf } from "../src/domain/Capture.ts"
 import {
   type CommentSource,
   type Decision,
+  DECISIONS_MARKER,
   decisionsOf,
   replacementOf,
   type Segment,
-  type Session
+  type Session,
+  shortDate
 } from "../src/domain/Session.ts"
-
-export const DECISIONS_MARKER = "<!-- refinements:decisions -->"
 
 const quoted = (segment: Segment) =>
   `> ${
@@ -23,10 +23,8 @@ export const transcriptNote = (session: Session) => {
   const t = (dutch: string, english: string) => (nl ? dutch : english)
   const date = new Date(session.createdAt).toISOString().slice(0, 10)
 
-  const shortDate = (iso: string) =>
-    new Date(iso).toLocaleDateString(nl ? "nl-NL" : "en-GB", { day: "numeric", month: "short", timeZone: "UTC" })
   const source = (comment: CommentSource) => {
-    const label = comment.at ? `${comment.author}, ${shortDate(comment.at)}` : comment.author
+    const label = comment.at ? `${comment.author}, ${shortDate(comment.at, session.language)}` : comment.author
     return comment.url ? `[${label}](${comment.url})` : label
   }
 
