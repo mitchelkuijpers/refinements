@@ -88,14 +88,36 @@ const environmentNetwork = (proxy: Option.Option<string>): Network => ({
   skipTlsVerify: false
 })
 
+const hostOf = (url: string) => URL.parse(url)?.host ?? url
+
+const chooseHost = Effect.fnUntraced(function*(input: {
+  readonly url: Option.Option<string>
+  readonly settingsToken: Option.Option<Redacted.Redacted>
+  readonly publicHost: string
+  readonly cliHost: Effect.Effect<Option.Option<string>, never, ChildProcessSpawner.ChildProcessSpawner>
+}) {
+  const settingsHost = Option.getOrElse(Option.map(input.url, hostOf), () => input.publicHost)
+  const explicit = Option.map(input.url, hostOf)
+  const fromProject = yield* setting("PROJECT_HOST")
+  const name = Option.isSome(explicit)
+    ? explicit.value
+    : Option.isSome(fromProject)
+    ? fromProject.value
+    : Option.isSome(input.settingsToken)
+    ? input.publicHost
+    : Option.getOrElse(yield* input.cliHost, () => input.publicHost)
+  return { name, settingsToken: Option.filter(input.settingsToken, () => name === settingsHost) }
+})
+
 export const gitLabLogin = Effect.gen(function*() {
   const glab = (...args: ReadonlyArray<string>) => cli("glab", args)
   const url = yield* setting("GITLAB_URL")
-  const host = Option.match(url, {
-    onSome: (value) => Effect.succeedSome(URL.parse(value)?.host ?? value),
-    onNone: () => glab("config", "get", "host")
+  const { name, settingsToken } = yield* chooseHost({
+    url,
+    settingsToken: yield* tokenSetting("GITLAB_TOKEN"),
+    publicHost: "gitlab.com",
+    cliHost: glab("config", "get", "host")
   })
-  const name = Option.getOrElse(yield* host, () => "gitlab.com")
   const perHost = (key: string) => glab("config", "get", key, "--host", name)
   const [protocol, subfolder, proxy, caCertFile, skipTlsVerify] = yield* Effect.all([
     perHost("api_protocol"),
@@ -110,7 +132,7 @@ export const gitLabLogin = Effect.gen(function*() {
     () => `${Option.getOrElse(protocol, () => "https")}://${name}${path}`
   )
   const login = yield* tokenFrom(
-    yield* tokenSetting("GITLAB_TOKEN"),
+    settingsToken,
     perHost("token"),
     glab("auth", "status", "--hostname", name)
   )
@@ -143,17 +165,15 @@ export const gitHubLogin = Effect.gen(function*() {
         )
       ))
   })
-  const name = yield* Option.match(url, {
-    onSome: (value) => Effect.succeed(URL.parse(value)?.host ?? value),
-    onNone: () =>
-      firstSetting("GH_HOST").pipe(
-        Effect.filterOrElse(Option.isSome, () => signedInHost),
-        Effect.map(Option.getOrElse(() => "github.com"))
-      )
+  const { name, settingsToken } = yield* chooseHost({
+    url,
+    settingsToken: yield* tokenSetting("GITHUB_TOKEN"),
+    publicHost: "github.com",
+    cliHost: firstSetting("GH_HOST").pipe(Effect.filterOrElse(Option.isSome, () => signedInHost))
   })
   const web = Option.getOrElse(Option.map(url, (value) => value.replace(/\/$/, "")), () => `https://${name}`)
   const fromGh = gh("auth", "token", "--hostname", name)
-  const login = yield* tokenFrom(yield* tokenSetting("GITHUB_TOKEN"), fromGh, Effect.void)
+  const login = yield* tokenFrom(settingsToken, fromGh, Effect.void)
   return { ...login, host: name, web, network: environmentNetwork(Option.none()) } satisfies Login
 })
 
