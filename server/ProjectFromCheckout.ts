@@ -31,14 +31,20 @@ const output = Effect.fnUntraced(function*(command: string, args: ReadonlyArray<
   )
 })
 
-export const parseRemote = (remote: string): Option.Option<{ readonly host: string; readonly projectPath: string }> => {
-  const scp = remote.match(/^(?:[\w.-]+@)?([\w.-]+):(?!\/\/)\/?(.+?)(?:\.git)?\/?$/)
+const remoteSchemes = ["http:", "https:", "ssh:", "git:"]
+
+export const parseRemote = (remote: string): Option.Option<
+  { readonly host: string; readonly projectPath: string; readonly overHttp: boolean }
+> => {
+  const scp = remote.match(/^(?:[\w.-]+@)?([\w-][\w.-]+):(?!\/\/)\/?(.+?)(?:\.git)?\/?$/)
   const url = scp === null ? URL.parse(remote) : null
-  const host = scp?.[1] ?? url?.hostname ?? ""
+  if (url !== null && !remoteSchemes.includes(url.protocol)) return Option.none()
+  const overHttp = url?.protocol.startsWith("http") ?? false
+  const host = (scp?.[1] ?? (overHttp ? url?.host : url?.hostname) ?? "").toLowerCase()
   const projectPath = scp?.[2] ?? url?.pathname.replace(/^\/+/, "").replace(/(?:\.git)?\/?$/, "") ?? ""
   const valid = host !== "" && projectPath.includes("/") &&
     projectPath.split("/").every((part) => part !== "" && part !== "." && part !== "..")
-  return valid ? Option.some({ host: url?.protocol.startsWith("http") ? url.host : host, projectPath }) : Option.none()
+  return valid ? Option.some({ host, projectPath, overHttp }) : Option.none()
 }
 
 const knownTo = Effect.fnUntraced(function*(host: string) {
@@ -97,8 +103,12 @@ const providerOf = Effect.fnUntraced(function*(host: string, root: string): Effe
 const settingHost = (name: string) =>
   Config.String(name).pipe(
     Config.option,
-    Config.map(Option.flatMap((url) => url.trim() === "" ? Option.none() : Option.some(URL.parse(url)?.host ?? url))),
-    Effect.orElseSucceed(() => Option.none<string>())
+    Config.map(Option.flatMap((url) =>
+      url.trim() === "" ? Option.none() : Option.some((URL.parse(url)?.host ?? url).toLowerCase())
+    )),
+    Effect.orElseSucceed(() =>
+      Option.none<string>()
+    )
   )
 
 export const detectProject = Effect.fnUntraced(function*(directory: string) {
@@ -118,7 +128,15 @@ export const detectProject = Effect.fnUntraced(function*(directory: string) {
   if (Option.isNone(parsed)) return none
   const found = yield* providerOf(parsed.value.host, root.value)
   if (Option.isNone(found)) return none
-  const project: CheckoutProject = { ...found.value, ...parsed.value }
+  const { host, overHttp } = parsed.value
+  const subfolder = found.value.provider === "gitlab" && overHttp
+    ? yield* output("glab", ["config", "get", "subfolder", "--host", host])
+    : Option.none<string>()
+  const prefix = Option.map(subfolder, (folder) => `${folder.replace(/^\/+|\/+$/g, "")}/`)
+  const projectPath = Option.isSome(prefix) && parsed.value.projectPath.startsWith(prefix.value)
+    ? parsed.value.projectPath.slice(prefix.value.length)
+    : parsed.value.projectPath
+  const project: CheckoutProject = { ...found.value, host, projectPath }
 
   const tracker = yield* Config.String("ISSUE_TRACKER").pipe(Config.withDefault(""), Effect.orElseSucceed(() => ""))
   if (tracker !== "" && tracker !== project.provider) {
@@ -128,6 +146,10 @@ export const detectProject = Effect.fnUntraced(function*(directory: string) {
   const configured = yield* settingHost(urlSetting)
   if (Option.isSome(configured) && configured.value !== project.host) {
     return { _tag: "Ignored", project, reason: `${urlSetting} points at ${configured.value}` } satisfies Detected
+  }
+  const apiUrl = project.provider === "github" ? yield* settingHost("GITHUB_API_URL") : Option.none<string>()
+  if (Option.isSome(apiUrl) && Option.isNone(configured)) {
+    return { _tag: "Ignored", project, reason: `GITHUB_API_URL points at ${apiUrl.value}` } satisfies Detected
   }
   return { _tag: "Found", project } satisfies Detected
 })

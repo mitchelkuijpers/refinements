@@ -89,7 +89,10 @@ export const layer = Layer.effect(
       let response = yield* call(request, token.value)
       if (response.status === 401 && (yield* login.renewToken(token.value))) {
         const renewed = yield* login.token
-        if (Option.isSome(renewed)) response = yield* call(request, renewed.value)
+        if (Option.isSome(renewed)) {
+          yield* Effect.ignore(response.text)
+          response = yield* call(request, renewed.value)
+        }
       }
       if (response.status < 400) return response
       const body = yield* response.text.pipe(Effect.orElseSucceed(() => ""))
@@ -111,6 +114,7 @@ export const layer = Layer.effect(
 
     return IssueTracker.of({
       provider: "gitlab",
+      host: login.host,
       configured: login.configured,
       labels,
       fetchIssue: Effect.fn("GitLab.fetchIssue")(function*(reference) {
@@ -194,7 +198,7 @@ export const layer = Layer.effect(
         Effect.flatMap(login.token, (token) =>
           checkout({
             projectPath,
-            directory: projectPath,
+            directory: `${login.host}/${projectPath}`,
             remote: `${base}/${projectPath}.git`,
             username: "oauth2",
             token,
