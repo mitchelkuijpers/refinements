@@ -278,6 +278,8 @@ export class Refinements extends Context.Service<Refinements, {
           provider: tracker.provider,
           trackerConfigured: tracker.configured,
           transcriber: { engine: transcriber.engine, available: status.available, detail: status.detail },
+          claudeReady: true,
+          language: null,
           defaultRepoPath
         })),
 
@@ -298,6 +300,7 @@ export class Refinements extends Context.Service<Refinements, {
           return {
             project,
             label: tracker.labels.toRefine,
+            language: "nl" as const,
             candidates: candidates.map((c) => ({
               ...c,
               sessionId: inProject.find((s) => s.issue.iid === c.iid && s.publishedAt === null)?.id ?? null

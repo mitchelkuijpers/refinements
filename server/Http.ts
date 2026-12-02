@@ -15,6 +15,35 @@ const SystemLive = HttpApiBuilder.group(RefinementsApi, "system", (handlers) =>
       .handle("triage", ({ payload }) => refinements.triage(payload.project, payload.language))
   }))
 
+const SetupLive = HttpApiBuilder.group(RefinementsApi, "setup", (handlers) =>
+  Effect.gen(function*() {
+    const refinements = yield* Refinements
+    const placeholder = Effect.map(refinements.config, (config) => ({
+      demo: false,
+      settingsFile: ".env",
+      tracker: {
+        provider: config.provider,
+        host: "",
+        signedIn: config.trackerConfigured,
+        chosenBy: "nothing" as const,
+        chosenDetail: "",
+        ignoredCheckout: null,
+        logins: []
+      },
+      claude: { ready: config.claudeReady, detail: "" },
+      transcriber: {
+        engine: config.transcriber.engine,
+        state: config.transcriber.available ? "ready" as const : "not-answering" as const,
+        detail: config.transcriber.detail
+      },
+      language: config.language
+    }))
+    return handlers
+      .handle("check", () => placeholder)
+      .handle("language", () => placeholder)
+      .handle("microphone", () => Effect.succeed({ text: "" }))
+  }))
+
 const SessionsLive = HttpApiBuilder.group(RefinementsApi, "sessions", (handlers) =>
   Effect.gen(function*() {
     const refinements = yield* Refinements
@@ -43,7 +72,7 @@ const SessionsLive = HttpApiBuilder.group(RefinementsApi, "sessions", (handlers)
   }))
 
 export const ApiRoutes = HttpApiBuilder.layer(RefinementsApi).pipe(
-  Layer.provide([SystemLive, SessionsLive]),
+  Layer.provide([SystemLive, SetupLive, SessionsLive]),
   Layer.provide(Refinements.layer),
   Layer.provide(FetchHttpClient.layer)
 )

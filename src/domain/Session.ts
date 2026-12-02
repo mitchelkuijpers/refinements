@@ -132,6 +132,8 @@ export const Config = Schema.Struct({
   provider: Provider,
   trackerConfigured: Schema.Boolean,
   transcriber: Transcriber,
+  claudeReady: Schema.Boolean,
+  language: Schema.NullOr(Language),
   defaultRepoPath: Schema.String
 })
 export type Config = typeof Config.Type

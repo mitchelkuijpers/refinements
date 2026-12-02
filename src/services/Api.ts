@@ -8,12 +8,16 @@ import {
   type Session,
   type SessionSummary
 } from "#domain/Session"
+import type { MicrophoneTest, Setup } from "#domain/Setup"
 import { Context, Effect, Layer, Schema } from "effect"
 import { HttpApiClient } from "effect/http-api"
 
 export class Api extends Context.Service<Api, {
   readonly config: Effect.Effect<Config, ApiError>
   readonly sessions: Effect.Effect<ReadonlyArray<SessionSummary>, ApiError>
+  readonly setup: Effect.Effect<Setup, ApiError>
+  chooseLanguage(language: Language): Effect.Effect<Setup, ApiError>
+  testMicrophone(audio: Blob): Effect.Effect<MicrophoneTest, ApiError>
   projects(search: string): Effect.Effect<ReadonlyArray<Project>, ApiError>
   backlog(project: string): Effect.Effect<Backlog, ApiError>
   triage(project: string, language: Language): Effect.Effect<Triage, ApiError>
@@ -44,7 +48,7 @@ export class Api extends Context.Service<Api, {
   static readonly layer = Layer.effect(
     Api,
     Effect.gen(function*() {
-      const { sessions, system } = yield* HttpApiClient.make(RefinementsApi)
+      const { sessions, setup, system } = yield* HttpApiClient.make(RefinementsApi)
 
       const isServerError = Schema.is(ServerError)
       const call = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, ApiError> =>
@@ -59,6 +63,14 @@ export class Api extends Context.Service<Api, {
       return Api.of({
         config: call(system.config()),
         sessions: call(sessions.list()),
+        setup: call(setup.check()),
+        chooseLanguage: (language) => call(setup.language({ payload: { language } })),
+        testMicrophone: (audio) =>
+          Effect.promise(() => audio.arrayBuffer()).pipe(
+            Effect.flatMap((bytes) =>
+              call(setup.microphone({ query: { mime: audio.type || "audio/webm" }, payload: new Uint8Array(bytes) }))
+            )
+          ),
         projects: (search) => call(system.projects({ query: { search } })),
         backlog: (project) => call(system.backlog({ query: { project } })),
         triage: (project, language) => call(system.triage({ payload: { project, language } })),
