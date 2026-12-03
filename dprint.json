@@ -15,6 +15,7 @@
   "excludes": [
     "**/dist",
     "**/test-results",
+    "repos",
     "**/.*",
     "!.github",
     "!.github/**/*",
