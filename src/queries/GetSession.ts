@@ -1,8 +1,8 @@
 import { ApiError, isBusy, Session, SessionsTag } from "#domain/Session"
 import { Api } from "#services/Api"
-import { Query } from "@effect/ui"
 import { Effect, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
+import { Query } from "effect/ui"
 
 export class GetSession extends Query.Service<GetSession>()("refinements/GetSession", {
   args: { id: Schema.String },

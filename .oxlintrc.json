@@ -11,5 +11,5 @@
       "rules": { "effecttsgo/abort-controller-in-effect": "off" }
     }
   ],
-  "ignorePatterns": ["dist", "test-results"]
+  "ignorePatterns": ["dist", "test-results", "repos"]
 }

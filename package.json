@@ -27,8 +27,11 @@
     "verify:github": "node scripts/verify-github.ts",
     "verify:decisions": "node scripts/verify-decisions.ts",
     "verify:setup": "node scripts/verify-setup.ts",
-    "verify": "pnpm verify:explanations && pnpm verify:github && pnpm verify:decisions && pnpm verify:setup && pnpm verify:transcription",
-    "lint": "effect-tsgo oxlint --type-aware --deny-warnings",
+    "verify:grill-ending": "node scripts/verify-grill-ending.ts",
+    "verify:ticket": "node scripts/verify-ticket.ts",
+    "verify": "pnpm verify:explanations && pnpm verify:transcription && pnpm verify:github && pnpm verify:decisions && pnpm verify:setup && pnpm verify:grill-ending && pnpm verify:ticket",
+    "record:demo": "node scripts/record-demo.ts",
+    "lint": "effect-tsgo oxlint --type-aware --deny-warnings --disable-nested-config",
     "format": "dprint fmt",
     "format:check": "dprint check"
   },
@@ -42,12 +45,11 @@
     "@anthropic-ai/claude-agent-sdk": "^0.3.332"
   },
   "devDependencies": {
-    "@effect/platform-node": "4.1.7",
+    "@effect/platform-node": "4.2.0",
     "@effect/tsgo": "0.74.1",
-    "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@6679263",
     "@types/node": "^25.0.0",
     "dprint": "0.65.0",
-    "effect": "^4.1.7",
+    "effect": "^4.2.0",
     "oxlint": "1.95.0",
     "oxlint-tsgolint": "7.0.2009",
     "playwright": "1.65.1",

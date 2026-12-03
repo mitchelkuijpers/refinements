@@ -62,6 +62,7 @@ export const transcriptNote = (session: Session) => {
   ) => (lines.length === 0 ? [] : [`### ${title}`, ...lines, ""])
 
   const discussion = session.transcript.filter((s) => s.kind === "discussion")
+  const revisions = session.transcript.filter((s) => s.kind === "revision")
   const questions = session.questions.map((q, i) => {
     const answers = session.transcript.filter((s) => s.questionId === q.id).map(quoted)
     const status = q.status === "skipped"
@@ -91,6 +92,14 @@ export const transcriptNote = (session: Session) => {
     "",
     "</details>",
     "",
+    ...(revisions.length === 0 ? [] : [
+      `<details><summary>${t("Gevraagde wijzigingen aan de ticket", "Changes asked for in the ticket")}</summary>`,
+      "",
+      revisions.map(quoted).join("\n>\n"),
+      "",
+      "</details>",
+      ""
+    ]),
     `<sub>${t("Opgesteld met", "Drafted with")} Refinements · Claude</sub>`
   ].join("\n")
 }

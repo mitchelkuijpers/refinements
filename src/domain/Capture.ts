@@ -20,6 +20,7 @@ export type CaptureStage = typeof CaptureStage.Type
 export const Capture = Schema.Struct({
   id: Schema.String,
   questionId: Schema.NullOr(Schema.String),
+  revision: Schema.optionalKey(Schema.Boolean),
   title: Schema.String,
   startedAt: Schema.String,
   meetingId: Schema.NullOr(Schema.String),

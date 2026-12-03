@@ -559,13 +559,13 @@ a.ref:hover {
 }
 
 .readiness-large .readiness-value {
-  font-size: 20px;
+  font-size: 18px;
   top: 17px;
 }
 
 .readiness-label {
   position: absolute;
-  bottom: 17px;
+  bottom: 14px;
   font-size: 8.5px;
   font-weight: 600;
   letter-spacing: 0.12em;
@@ -1292,62 +1292,6 @@ a.ref:hover {
   margin: 2px 0 0;
 }
 
-.agent-working {
-  display: flex;
-  align-items: flex-start;
-  gap: 18px;
-  padding: 22px;
-  overflow: hidden;
-}
-
-.agent-orb {
-  flex-shrink: 0;
-  width: 42px;
-  height: 42px;
-  border-radius: 50%;
-  background: conic-gradient(from 0deg, var(--rec), var(--mid), var(--ok), var(--focus), var(--rec));
-  filter: blur(0.5px);
-  animation: spin 2.4s linear infinite, breathe 2.4s ease-in-out infinite;
-  mask: radial-gradient(circle at center, transparent 38%, black 40%);
-  -webkit-mask: radial-gradient(circle at center, transparent 38%, black 40%);
-}
-
-@keyframes breathe {
-  50% {
-    transform: scale(0.88) rotate(180deg);
-  }
-}
-
-.activity {
-  list-style: none;
-  padding: 0;
-  margin: 8px 0 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  font-family: var(--mono);
-  font-size: 12.5px;
-  color: var(--muted);
-}
-
-.activity li {
-  animation: rise 0.35s ease both;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.activity li.current {
-  color: var(--ink);
-}
-
-.activity li.current::after {
-  content: "▍";
-  margin-left: 2px;
-  animation: blink 1s steps(1) infinite;
-  color: var(--rec);
-}
-
 .round {
   display: flex;
   flex-direction: column;
@@ -1514,95 +1458,11 @@ a.ref:hover {
   margin-top: -6px;
 }
 
-/* ------------------------------------------------------------ draft */
-
-.draft-card {
-  padding: 34px 38px 26px;
-}
-
-.draft-title {
-  font-family: var(--serif);
-  font-weight: 450;
-  font-size: 28px;
-  line-height: 1.15;
-  letter-spacing: -0.015em;
-  margin: 0 0 18px;
-}
-
-.draft-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 24px;
-  padding-top: 18px;
-  border-top: 1px solid var(--line);
-  flex-wrap: wrap;
-}
-
-.spacer {
-  flex: 1;
-}
-
-.confirm {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.publish-review {
-  margin-top: 16px;
-  padding: 16px 18px;
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-}
-
-.publish-review ol {
-  margin: 8px 0;
-  padding-left: 20px;
-  font-size: 14px;
-}
-
-.publish-review li {
-  margin: 3px 0;
-}
-
-.publish-review p {
-  margin: 6px 0 0;
-}
-
-.publish-review-warn {
-  color: var(--mid);
-}
-
-.draft-editor {
-  padding: 24px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.draft-title-input {
-  font-family: var(--serif) !important;
-  font-size: 22px !important;
-}
-
-.draft-body-input {
-  font-family: var(--mono) !important;
-  font-size: 13px !important;
-  line-height: 1.65 !important;
-}
-
 /* ------------------------------------------------------------ markdown */
 
 .markdown {
   font-size: 14.5px;
   color: var(--ink-2);
-}
-
-.draft-card .markdown {
-  font-size: 15.5px;
 }
 
 .markdown > :first-child {

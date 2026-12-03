@@ -5,7 +5,7 @@
 
    Minimal by design: while there is an open question, the screen shows that
    one question and the record button. Claude's explanation, when there is
-   one, opens next to it. */
+   one, sits next to it. */
 
 :root {
   --radius: 22px;
@@ -82,7 +82,6 @@ body {
   }
 }
 
-
 .topbar {
   background: transparent;
   border-bottom-color: transparent;
@@ -109,8 +108,7 @@ body {
 .display,
 .session-title,
 .section-title,
-.stage-title,
-.draft-title {
+.stage-title {
   font-weight: 800;
   letter-spacing: -0.03em;
 }
@@ -177,93 +175,12 @@ body {
   color: var(--green);
 }
 
-/* While a question is open, everything but that question leaves. */
-.session-grid:has(.question.current) {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.session-grid:has(.question.current) .context-column,
-.stage-column:has(.question.current) > .stage,
-.stage-column:has(.question.current) > .draft,
-.grill:has(.question.current) > .section-head,
-.grill:has(.question.current) .round-label,
-.grill:has(.question.current) .question:not(.current) {
-  display: none;
-}
-
-.question.current {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  gap: 0;
-  padding: 72px 32px 56px;
-  border: 0;
-  background: transparent;
-  backdrop-filter: none;
-  animation: rise 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) both;
-}
-
-.question.current .question-number {
-  display: none;
-}
-
-/* "1 / 3": where the room is in this round. */
-.question.current::before {
-  content: attr(data-step);
-  font: 700 13px/1 var(--mono);
-  letter-spacing: 0.14em;
-  color: var(--green);
-  padding-bottom: 28px;
-}
-
-.question.current .question-body {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-
-.question.current .question-text {
-  font-weight: 800;
-  font-size: clamp(30px, 3.4vw, 46px);
-  line-height: 1.15;
-  letter-spacing: -0.03em;
-  max-width: 20em;
-  text-wrap: balance;
-}
-
-.question.current .question-text code {
-  font-size: 0.7em;
-  background: var(--rec-soft);
-  color: var(--green);
-}
-
-.question.current .question-why,
-.question.current .code-refs,
 .recorder-text .small {
   display: none;
 }
 
-/* One big record button under the question. */
-.question.current .question-actions {
-  align-items: center;
-  margin-top: 56px;
-  gap: 18px;
-}
-
-.question.current .recorder {
-  flex-direction: column;
-  gap: 14px;
-}
-
-.question.current .recorder.compact .record-button,
 .recorder:not(.compact) .record-button {
   --size: 92px;
-}
-
-.question.current .recorder.compact .record-button .icon {
-  width: 32px;
-  height: 32px;
 }
 
 .record-button {
@@ -282,45 +199,6 @@ body {
   border-color: var(--green);
 }
 
-.question.current .recorder-text strong {
-  font-weight: 600;
-  color: var(--muted);
-  font-size: 14px;
-}
-
-.question.current .question-links {
-  padding-left: 0;
-  margin-top: 0;
-  justify-content: center;
-}
-
-.question.current .recorder.live {
-  width: min(560px, 100%);
-}
-
-.question.current .recorder-live {
-  width: 100%;
-  align-items: center;
-}
-
-.question.current .recorder-row {
-  justify-content: center;
-}
-
-.question.current .recorder.capture .recorder-text {
-  align-items: center;
-}
-
-.question.current .timer {
-  margin-right: 0;
-}
-
-.question.current .waveform {
-  height: 64px;
-  width: 100%;
-  justify-content: center;
-}
-
 .waveform span {
   background: linear-gradient(to top, var(--green-2), var(--green));
 }
@@ -336,77 +214,442 @@ body {
   display: none;
 }
 
-.agent-working .activity li:not(.current) {
-  display: none;
+/* ------------------------------------------------------------ asking
+   One open question fills the page: the question, why Claude asks it, the
+   code it points at and the answer as it comes in. Claude's explanation,
+   when there is one, sits on the right. The team moves on with "Next". */
+
+.session.asking {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100dvh - 66px);
+  padding-bottom: 32px;
 }
 
-.agent-orb {
-  background: conic-gradient(from 0deg, var(--green), transparent 70%);
-}
-
-/* Long activity lines stay inside the card (the text, not the orb). */
-.agent-working > div:not(.agent-orb) {
-  min-width: 0;
+.asking-page {
   flex: 1;
-}
-
-/* ------------------------------------------------------------ explanation
-   Open by default when Claude added one (E hides it): the question moves left, the explanation
-   (a sandboxed frame) takes the right. */
-
-.question.current.explaining {
   display: grid;
-  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
-  grid-template-areas:
-    "step side"
-    "body side";
   grid-template-rows: auto 1fr;
-  column-gap: 56px;
-  align-items: start;
+  gap: 24px;
+}
+
+.asking-top .readiness {
+  flex-shrink: 0;
+}
+
+.asking-stage {
+  display: grid;
+  align-items: center;
+  min-width: 0;
+}
+
+.asking-question {
+  display: grid;
+  gap: 56px;
+  align-items: center;
+  min-width: 0;
+  animation: rise 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.asking-question.with-explanation {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.asking-question.no-explanation {
+  width: min(680px, 100%);
+  margin: 0 auto;
+  text-align: center;
+}
+
+.asking-main {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.no-explanation .asking-main {
+  align-items: center;
+}
+
+.asking-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  min-height: 22px;
+}
+
+.no-explanation .asking-head {
+  justify-content: center;
+}
+
+.asking-step {
+  font: 700 13px/1 var(--mono);
+  letter-spacing: 0.14em;
+  color: var(--green);
+}
+
+.asking-aside {
+  margin-left: auto;
+  display: flex;
+  gap: 16px;
+}
+
+.no-explanation .asking-aside {
+  position: absolute;
+  right: 0;
+}
+
+.asking-aside .link {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.asking-aside .link:hover {
+  color: var(--ink);
+}
+
+.asking-text {
+  margin: 0;
+  font-size: clamp(28px, 3vw, 40px);
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.with-explanation .asking-text {
+  font-size: clamp(26px, 2.4vw, 34px);
+}
+
+.asking-text code {
+  font-size: 0.7em;
+  background: var(--rec-soft);
+  color: var(--green);
+}
+
+.asking-why {
+  margin: 0;
+  max-width: 34em;
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.code-toggle {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.code-toggle:hover {
+  color: var(--ink);
+}
+
+.code-toggle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+.code-toggle .chevron {
+  font-size: 12px;
+}
+
+.snippets {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  max-width: 36em;
   text-align: left;
-  padding: 48px 0 40px;
+  animation: rise 0.25s both;
 }
 
-.question.current.explaining::before {
-  grid-area: step;
-  justify-self: start;
-}
-
-.question.current.explaining .question-body {
-  grid-area: body;
-  align-items: flex-start;
-}
-
-.question.current.explaining .question-text {
-  font-size: clamp(26px, 2.5vw, 36px);
-}
-
-.question.current.explaining .question-actions {
-  align-items: flex-start;
-  margin-top: 44px;
-}
-
-.question.current.explaining .recorder {
-  align-items: flex-start;
-}
-
-.question.current.explaining .question-links,
-.question.current.explaining .recorder-row {
-  justify-content: flex-start;
-}
-
-.question.current.explaining .recorder.capture .recorder-text {
-  align-items: flex-start;
-  text-align: left;
-}
-
-.explanation {
-  grid-area: side;
+.snippet {
+  margin: 0;
   border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.snippet figcaption {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding: 8px 12px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.snippet-link {
+  flex-shrink: 0;
+  font: 12px var(--mono);
+  color: var(--muted);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.snippet-link:hover {
+  color: var(--green);
+}
+
+.snippet pre {
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--surface-2);
+  font: 12.5px/1.6 var(--mono);
+  color: var(--ink-2);
+  overflow-x: auto;
+}
+
+.snippet-line {
+  display: block;
+  white-space: pre;
+}
+
+.line-number {
+  display: inline-block;
+  width: 3em;
+  color: var(--muted);
+  opacity: 0.6;
+  user-select: none;
+}
+
+.asking-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  margin-top: 18px;
+}
+
+.no-explanation .asking-answer {
+  align-items: center;
+}
+
+.answer-part {
+  position: relative;
+  width: 100%;
+  max-width: 34em;
+  padding: 12px 40px 12px 16px;
+  border-left: 3px solid var(--rec);
+  border-radius: 0 12px 12px 0;
+  background: var(--surface-2);
+  text-align: left;
+  animation: rise 0.4s both;
+  transition: background 0.15s;
+}
+
+.answer-part.editable {
+  cursor: text;
+}
+
+.answer-part.editable:hover {
+  background: var(--rec-soft);
+}
+
+.answer-part .answer-text {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.answer-part .turn {
+  margin: 0 0 6px;
+}
+
+.answer-part .turn:last-child {
+  margin-bottom: 0;
+}
+
+.answer-part .speaker {
+  margin-right: 6px;
+}
+
+.answer-pen {
+  all: unset;
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  font-size: 14px;
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.answer-part:hover .answer-pen,
+.answer-pen:focus-visible {
+  opacity: 1;
+}
+
+.answer-pen:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.answer-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  max-width: 34em;
+}
+
+.answer-edit textarea,
+.asking-answer .note-composer textarea {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.55;
+  resize: vertical;
+  background: var(--paper);
+  color: var(--ink);
+  text-align: left;
+}
+
+.answer-edit textarea:focus,
+.asking-answer .note-composer textarea:focus {
+  outline: none;
+  border-color: var(--rec);
+}
+
+.answer-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 16px;
+}
+
+.answer-edit-actions .link {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.asking-answer .note-composer {
+  max-width: 34em;
+}
+
+.asking-record,
+.asking-next {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.asking-record {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.no-explanation .asking-record {
+  align-items: center;
+}
+
+.asking-record .record-button {
+  --size: 92px;
+}
+
+.asking-record .record-button .icon {
+  width: 32px;
+  height: 32px;
+}
+
+.record-button.quiet {
+  --size: 48px;
+  background: transparent;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  box-shadow: none;
+}
+
+.record-button.quiet:hover:not(:disabled) {
+  border-color: var(--rec);
+  color: var(--rec);
+}
+
+.record-button.quiet .icon {
+  width: 20px;
+  height: 20px;
+}
+
+.key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 60px;
+  height: 22px;
+  padding: 0 7px;
+  font: 600 11px var(--sans);
+  color: var(--ink-2);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: 6px;
+}
+
+.asking-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.asking-hint .key {
+  min-width: 0;
+}
+
+/* The recorder while an answer comes in. */
+.asking-answer .recorder {
+  width: auto;
+  max-width: 34em;
+}
+
+.no-explanation .asking-answer .recorder {
+  justify-content: center;
+}
+
+.asking-answer .recorder.live {
+  width: min(520px, 100%);
+}
+
+.asking-answer .recorder.compact .record-button {
+  --size: 56px;
+}
+
+.asking-answer .recorder-text {
+  text-align: left;
+}
+
+.asking-answer .timer {
+  margin-right: 0;
+}
+
+/* Claude's explanation: a sandboxed frame that reports its height. */
+.explanation {
   border-radius: var(--radius);
   overflow: hidden;
   background: #032f3e;
-  animation: slide-in 0.35s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  animation: rise 0.5s 0.1s cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
 
 @media (prefers-color-scheme: light) {
@@ -415,7 +658,6 @@ body {
   }
 }
 
-/* The frame reports its content height and gets it; past the cap it scrolls. */
 .explanation iframe {
   display: block;
   width: 100%;
@@ -425,22 +667,30 @@ body {
   transition: height 0.2s ease;
 }
 
-.explain-toggle {
-  color: var(--green);
-}
-
-@keyframes slide-in {
-  from {
-    opacity: 0;
-    transform: translateX(16px);
+@media (max-width: 900px) {
+  .asking-question.with-explanation {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 32px;
   }
 }
 
-@media (max-width: 900px) {
-  .question.current.explaining {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "step" "body" "side";
-    row-gap: 28px;
+@media (max-width: 560px) {
+  .session.asking {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  .no-explanation .asking-aside {
+    position: static;
+  }
+
+  .no-explanation .asking-head {
+    justify-content: space-between;
+  }
+
+  .snippet figcaption {
+    flex-direction: column;
+    gap: 4px;
   }
 }
 
@@ -771,53 +1021,6 @@ body {
   }
 }
 
-/* After publishing: done, and on to the next ticket. The refined ticket
-   stays below; the rest of the session steps aside. */
-.session-grid:has(.published) {
-  grid-template-columns: minmax(0, 860px);
-  justify-content: center;
-}
-
-.session-grid:has(.published) .context-column,
-.session-grid:has(.published) .stage,
-.session-grid:has(.published) .grill {
-  display: none;
-}
-
-.published {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  padding: 40px 0 48px;
-}
-
-.published-check {
-  width: 84px;
-  height: 84px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: var(--ok-soft);
-  color: var(--green);
-  font-size: 38px;
-  font-weight: 800;
-  box-shadow: 0 0 0 1px color-mix(in oklab, var(--green) 40%, transparent);
-  margin-bottom: 24px;
-}
-
-.published-title {
-  font-size: clamp(30px, 3.4vw, 44px);
-  font-weight: 800;
-  letter-spacing: -0.03em;
-  margin: 0 0 8px;
-}
-
-.published-sub {
-  color: var(--muted);
-  margin: 0 0 28px;
-}
-
 @media (prefers-color-scheme: light) {
   .status-dot.blocked {
     background: #d14343;
@@ -827,4 +1030,1319 @@ body {
   .issue-note.blocked b {
     color: #d14343;
   }
+}
+
+/* ------------------------------------------------------------ talk
+   Before the grill: the issue is the page, read while the team talks. The
+   recorder and what was said stay beside it; on a narrow window they
+   become a bar at the bottom. */
+
+.talk-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 700px) 300px;
+  justify-content: center;
+  gap: 56px;
+  align-items: start;
+}
+
+.talk-issue {
+  min-width: 0;
+  animation: rise 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.talk-crumbs {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font: 500 13px var(--mono);
+  color: var(--muted);
+}
+
+.talk-crumbs a {
+  text-decoration: none;
+  color: inherit;
+}
+
+.talk-crumbs a:hover {
+  color: var(--green);
+}
+
+.talk-crumbs .back {
+  display: inline;
+  margin: 0;
+}
+
+.talk-title {
+  font-size: clamp(30px, 3.2vw, 38px);
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+  margin: 16px 0 12px;
+  overflow-wrap: anywhere;
+}
+
+.talk-issue .labels {
+  margin-bottom: 24px;
+}
+
+.talk-issue .label-chip {
+  font-size: 12px;
+  background: var(--surface-2);
+}
+
+.talk-issue .markdown {
+  font-size: 16px;
+  line-height: 1.65;
+}
+
+.talk-issue .comments {
+  margin-top: 36px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.talk-issue .comment {
+  font-size: 15px;
+  margin-bottom: 18px;
+}
+
+.talk-issue .comment .markdown {
+  font-size: 15px;
+}
+
+.talk-side {
+  position: sticky;
+  top: 84px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-height: calc(100vh - 104px);
+}
+
+.talk-panels {
+  display: contents;
+}
+
+.talk-lang {
+  align-self: flex-end;
+}
+
+.segmented.short button {
+  padding: 5px 11px;
+  font-size: 12px;
+}
+
+body:has(.session.talk) .topbar {
+  background: color-mix(in oklab, var(--paper) 88%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.talk-recorder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 22px 16px 18px;
+  border-radius: 20px;
+  background: var(--surface-2);
+}
+
+.talk-type-busy {
+  font-size: 13px;
+}
+
+.talk-side .recorder {
+  flex-direction: column;
+  text-align: center;
+  gap: 10px;
+}
+
+.talk-side .recorder:not(.compact) .record-button {
+  --size: 76px;
+}
+
+.talk-side .recorder-text {
+  align-items: center;
+  gap: 4px;
+}
+
+.talk-side .recorder-text strong {
+  font-size: 15px;
+}
+
+.talk-side .recorder-live {
+  width: 100%;
+  align-items: center;
+}
+
+.talk-side .waveform {
+  width: 100%;
+  height: 32px;
+  justify-content: center;
+}
+
+.talk-side .recorder-row {
+  justify-content: center;
+}
+
+.talk-side .timer {
+  margin-right: 0;
+}
+
+.talk-hint {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.talk-hint kbd {
+  font: 11px var(--mono);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 0 5px;
+}
+
+.talk-last {
+  display: none;
+}
+
+.talk-side .recorder-error {
+  margin: 0;
+}
+
+.talk-side .note-composer textarea {
+  font-size: 14px;
+}
+
+.talk-fragments {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.talk-side .fragments {
+  padding-top: 0;
+  border-top: 0;
+  gap: 10px;
+}
+
+.talk-side .fragment {
+  padding: 10px 12px;
+}
+
+.talk-side .fragment-text {
+  font-size: 14px;
+}
+
+.talk-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.talk-grill {
+  flex: 1;
+  height: 46px;
+  font-size: 15px;
+}
+
+.talk-count {
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font: 500 13px var(--sans);
+  padding: 6px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.talk-count:hover {
+  background: var(--surface-2);
+}
+
+.narrow-only {
+  display: none;
+}
+
+@media (max-width: 1100px) {
+  .talk-grid {
+    grid-template-columns: minmax(0, 1fr) 260px;
+    gap: 36px;
+  }
+}
+
+@media (max-width: 900px) {
+  .session.talk {
+    padding-bottom: 150px;
+  }
+
+  .talk-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .narrow-only {
+    display: initial;
+  }
+
+  .wide-only {
+    display: none;
+  }
+
+  .talk-side {
+    position: fixed;
+    z-index: 20;
+    top: auto;
+    left: 50%;
+    bottom: 16px;
+    transform: translateX(-50%);
+    width: min(720px, calc(100% - 32px));
+    max-height: none;
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 12px 8px 8px;
+    border-radius: 32px;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    box-shadow: 0 12px 40px -12px rgba(0, 0, 0, 0.45);
+  }
+
+  .talk-recorder {
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    background: none;
+  }
+
+  .talk-side .recorder {
+    flex-direction: row;
+    text-align: left;
+    gap: 12px;
+  }
+
+  .talk-side .recorder:not(.compact) .record-button {
+    --size: 48px;
+  }
+
+  .talk-side .record-button .icon {
+    width: 20px;
+    height: 20px;
+  }
+
+  .talk-side .record-button.warning {
+    font-size: 20px;
+  }
+
+  .talk-side .record-button.stop::before,
+  .talk-side .record-button.stop::after {
+    inset: -4px;
+  }
+
+  .talk-side .recorder-text {
+    align-items: flex-start;
+    min-width: 0;
+    gap: 0;
+  }
+
+  .talk-side .recorder-text strong {
+    font-size: 14px;
+  }
+
+  .talk-side .recorder-text > span,
+  .talk-side .capture-hint {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .talk-last {
+    display: block;
+    font-size: 13px;
+    color: var(--muted);
+  }
+
+  .talk-last ~ .talk-hint {
+    display: none;
+  }
+
+  .talk-side .recorder-live {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .talk-side .waveform {
+    flex: 1;
+    min-width: 0;
+    height: 26px;
+  }
+
+  .talk-side .recorder.capture .recorder-row {
+    margin-top: 0;
+    justify-content: flex-start;
+  }
+
+  .talk-panels {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: calc(100% + 10px);
+  }
+
+  .talk-panels > * {
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    box-shadow: 0 12px 40px -12px rgba(0, 0, 0, 0.45);
+  }
+
+  .talk-side .recorder-error {
+    border-radius: 18px;
+  }
+
+  .talk-side .note-composer {
+    padding: 12px;
+  }
+
+  .talk-fragments {
+    display: none;
+    max-height: min(380px, 55vh);
+    padding: 16px 18px;
+  }
+
+  .talk-side.fragments-open .talk-fragments {
+    display: block;
+  }
+
+  .talk-actions {
+    flex-shrink: 0;
+  }
+
+  .talk-grill {
+    flex: none;
+    height: 40px;
+    font-size: 14px;
+  }
+}
+
+@media (max-width: 560px) {
+  .talk-side .talk-type,
+  .talk-side .recorder-text > span {
+    display: none;
+  }
+}
+
+/* ------------------------------------------------------------ grill wait
+   While Claude works on a round, the whole page waits with it: the issue
+   title, a calm ring, the latest thing Claude did and how long it's been. */
+
+.session.waiting {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100dvh - 66px);
+  padding-bottom: 28px;
+}
+
+.grill-wait {
+  flex: 1;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  gap: 24px;
+}
+
+.grill-wait-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  text-align: center;
+  animation: rise 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.grill-wait-issue {
+  margin: 0;
+  max-width: 560px;
+  font-size: 15px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.grill-wait-issue strong {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.grill-wait-spinner {
+  position: relative;
+  width: 120px;
+  height: 120px;
+  margin: 6px 0;
+}
+
+.grill-wait-spinner::before,
+.grill-wait-spinner::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+}
+
+.grill-wait-spinner::before {
+  border: 2px solid var(--line);
+  background: radial-gradient(circle, var(--rec-soft) 0%, transparent 70%);
+  animation: wait-breathe 3s ease-in-out infinite;
+}
+
+.grill-wait-spinner::after {
+  border: 2px solid transparent;
+  border-top-color: var(--rec);
+  animation: spin 1.4s linear infinite;
+}
+
+@keyframes wait-breathe {
+  50% {
+    transform: scale(1.12);
+  }
+}
+
+.grill-wait-title {
+  margin: 6px 0 0;
+  font-size: clamp(24px, 4vw, 30px);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+/* The line before fades out, then the latest fades in. */
+.grill-wait-status {
+  display: grid;
+  margin: 0;
+  width: min(560px, 100%);
+  min-height: 1.5em;
+  font-size: 15px;
+  color: var(--muted);
+}
+
+.grill-wait-status > span {
+  grid-area: 1 / 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.grill-wait-status .current {
+  animation: wait-fade-in 0.35s 0.2s ease both;
+}
+
+.grill-wait-status .leaving {
+  animation: wait-fade-out 0.2s ease both;
+}
+
+@keyframes wait-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes wait-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+.grill-wait-sources {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.grill-wait-sources li {
+  padding: 4px 11px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.grill-wait-elapsed {
+  margin: 0;
+  min-height: 1.5em;
+  text-align: center;
+  font: 500 13px var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+@media (max-width: 560px) {
+  .session.waiting {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  .grill-wait-spinner {
+    width: 96px;
+    height: 96px;
+  }
+}
+
+/* ------------------------------------------------------------ quiet actions
+   The question screen shows nothing extra by default. Hovering the ring
+   reveals "Wrap up", hovering the counter reveals "Type instead" and "Skip".
+   Keyboard focus reveals them too, and a tap on the ring or the counter does
+   on touch screens. */
+
+.asking-progress {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 6px 0 6px 12px;
+}
+
+.asking-ring {
+  all: unset;
+  display: inline-grid;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.asking-ring:focus-visible,
+.asking-step:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+
+.asking-ring .readiness-value {
+  font-family: var(--sans);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.asking-wrap,
+.asking-aside {
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.asking-progress:hover .asking-wrap,
+.asking-progress:focus-within .asking-wrap,
+.asking-progress.revealed .asking-wrap,
+.asking-count:hover .asking-aside,
+.asking-count:focus-within .asking-aside,
+.asking-count.revealed .asking-aside {
+  opacity: 1;
+}
+
+/* Without hover, a hidden action can't be hit by accident. */
+@media (hover: none) {
+  .asking-progress:not(.revealed):not(:focus-within) .asking-wrap,
+  .asking-count:not(.revealed):not(:focus-within) .asking-aside {
+    pointer-events: none;
+  }
+}
+
+.asking-wrap {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.asking-wrap:hover:not(:disabled) {
+  color: var(--ink);
+}
+
+.asking-count {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 18px;
+}
+
+button.asking-step {
+  all: unset;
+  font: 700 13px/1 var(--mono);
+  letter-spacing: 0.14em;
+  color: var(--green);
+  cursor: default;
+  border-radius: 4px;
+}
+
+.asking-count .asking-aside {
+  margin-left: 0;
+  white-space: nowrap;
+}
+
+.no-explanation .asking-count .asking-aside {
+  position: absolute;
+  left: 100%;
+  right: auto;
+  margin-left: 28px;
+}
+
+@media (max-width: 560px) {
+  .no-explanation .asking-head {
+    justify-content: center;
+  }
+
+  .no-explanation .asking-count .asking-aside {
+    position: static;
+    margin-left: 0;
+  }
+}
+
+/* The record button's key cap hugs its text in both layouts. */
+.asking-record .key {
+  align-self: flex-start;
+}
+
+.no-explanation .asking-record .key {
+  align-self: center;
+}
+
+/* ------------------------------------------------------------ checklist on the wait screen */
+
+.grill-wait-checklist {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  max-width: 560px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.grill-wait-checklist li {
+  padding: 4px 11px;
+  border-radius: 99px;
+  font-size: 12px;
+}
+
+.grill-wait-checklist .clear {
+  background: var(--rec-soft);
+  color: var(--rec);
+}
+
+.grill-wait-checklist .open {
+  border: 1px dashed color-mix(in oklab, var(--muted) 55%, transparent);
+  color: var(--ink-2);
+  font-weight: 600;
+}
+
+/* ------------------------------------------------------------ grill end
+   The end of the grill, in the wait screen's style: the checklist with what
+   each item says, and one primary action. */
+
+.grill-end {
+  flex: 1;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: 24px;
+}
+
+.grill-end-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  text-align: center;
+  animation: rise 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.grill-end-title {
+  margin: 0;
+  font-size: clamp(24px, 4vw, 30px);
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+}
+
+.grill-end-sub {
+  margin: -4px 0 0;
+  max-width: 30em;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.grill-end-list {
+  width: min(520px, 100%);
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+  border-top: 1px solid var(--line);
+}
+
+.grill-end-list li {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  padding: 9px 2px;
+  border-bottom: 1px solid var(--line);
+}
+
+.grill-end-mark {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  border-radius: 50%;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.grill-end-list .clear .grill-end-mark {
+  background: var(--rec-soft);
+  color: var(--rec);
+}
+
+.grill-end-list .open .grill-end-mark {
+  border: 1.5px dashed var(--mid);
+  color: var(--mid);
+}
+
+.grill-end-list strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.grill-end-note {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.grill-end-list .open .grill-end-note {
+  color: var(--ink-2);
+}
+
+.grill-end-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  margin-top: 8px;
+}
+
+.grill-end-row,
+.grill-end-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 10px 18px;
+}
+
+.grill-end-row {
+  gap: 10px;
+}
+
+.grill-end-links .link,
+.grill-end-back {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.grill-end-links .link:hover:not(:disabled),
+.grill-end-back:hover {
+  color: var(--ink);
+}
+
+.talk-back {
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+@media (max-width: 560px) {
+  .grill-end-list li {
+    padding: 8px 0;
+  }
+}
+
+/* ------------------------------------------------------------ ticket
+   The refined ticket is the page, at reading width. Each section edits in
+   place. Beside it: what publishing does, the one primary action, and a
+   quiet way to tell Claude what to change. On a narrow window the side
+   column becomes a bar at the bottom. */
+
+body:has(.session.ticketing) .topbar {
+  background: color-mix(in oklab, var(--paper) 88%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.ticket-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 680px) 290px;
+  justify-content: center;
+  gap: 56px;
+  align-items: start;
+}
+
+.ticket {
+  min-width: 0;
+  animation: rise 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.ticket-eyebrow {
+  margin: 22px 0 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ticket-heading,
+.ticket-section {
+  position: relative;
+  margin: 0 -12px;
+  padding: 4px 38px 4px 12px;
+  border-radius: 12px;
+  transition: background 0.15s;
+}
+
+.ticket-heading.editable,
+.ticket-section.editable {
+  cursor: text;
+}
+
+.ticket-heading.editable:hover,
+.ticket-section.editable:hover {
+  background: var(--surface-2);
+}
+
+.ticket-heading.changed,
+.ticket-section.changed {
+  animation: ticket-changed 2.4s ease-out;
+}
+
+@keyframes ticket-changed {
+  0%,
+  30% {
+    background: var(--rec-soft);
+  }
+
+  100% {
+    background: transparent;
+  }
+}
+
+.ticket-title {
+  margin: 0;
+  font-size: clamp(28px, 3.2vw, 36px);
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+}
+
+.ticket-section-title {
+  margin: 20px 0 6px;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.ticket-section .markdown {
+  font-size: 15.5px;
+  line-height: 1.65;
+  padding-bottom: 8px;
+}
+
+.ticket-section .markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.ticket-pen {
+  all: unset;
+  position: absolute;
+  top: 20px;
+  right: 12px;
+  font-size: 14px;
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.ticket-heading .ticket-pen {
+  top: 14px;
+}
+
+.ticket-heading:hover .ticket-pen,
+.ticket-section:hover .ticket-pen,
+.ticket-pen:focus-visible {
+  opacity: 1;
+}
+
+.ticket-pen:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.ticket-section.editing,
+.ticket-title-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 8px;
+}
+
+.ticket-title-edit {
+  margin: 0 -12px;
+  padding: 4px 12px 8px;
+}
+
+.ticket-section.editing textarea,
+.ticket-title-input {
+  width: 100%;
+  border: 1px solid var(--rec);
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: var(--paper);
+  color: var(--ink);
+  outline: none;
+}
+
+.ticket-section.editing textarea {
+  font: 14px/1.6 var(--mono);
+  resize: vertical;
+}
+
+.ticket-title-input {
+  font: 800 26px/1.2 var(--sans);
+  letter-spacing: -0.02em;
+}
+
+.ticket-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 16px;
+}
+
+.ticket-edit-actions .link {
+  font-size: 13px;
+}
+
+.ticket-side {
+  position: sticky;
+  top: 84px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  padding-top: 44px;
+}
+
+.ticket-what {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.ticket-what li {
+  display: grid;
+  grid-template-columns: 16px 1fr;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.ticket-what li::before {
+  content: "→";
+  color: var(--rec);
+}
+
+.ticket-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: -8px;
+}
+
+.ticket-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--mid);
+}
+
+.ticket-note .link {
+  color: inherit;
+}
+
+.ticket-proposals {
+  margin: 0;
+}
+
+.ticket-publish {
+  width: 100%;
+}
+
+.ticket-change {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+
+.ticket-change > strong {
+  font-size: 14px;
+}
+
+.ticket-change-hint {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.ticket-change-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ticket-change-row .record-button.quiet {
+  --size: 46px;
+  flex-shrink: 0;
+}
+
+.ticket-change-row .key {
+  min-width: 0;
+}
+
+.ticket-change-row .link {
+  font-size: 13px;
+}
+
+.ticket-change .recorder {
+  gap: 12px;
+}
+
+.ticket-change .recorder.compact .record-button {
+  --size: 46px;
+}
+
+.ticket-change .recorder-live {
+  min-width: 0;
+}
+
+.ticket-change .note-composer textarea {
+  font-size: 13.5px;
+}
+
+.ticket-asked {
+  margin: 0;
+  padding: 8px 10px;
+  border-left: 3px solid var(--rec);
+  border-radius: 0 10px 10px 0;
+  background: var(--surface-2);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+
+.ticket-asked .ticket-asked-text,
+.ticket-asked .turn {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ticket-spinner {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  margin: 14px;
+  border-radius: 50%;
+  border: 2.5px solid var(--line);
+  border-top-color: var(--rec);
+  animation: spin 0.8s linear infinite;
+}
+
+.ticket-change-status {
+  min-width: 0;
+  font-size: 13px;
+  color: var(--muted);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 1100px) {
+  .ticket-grid {
+    grid-template-columns: minmax(0, 1fr) 250px;
+    gap: 36px;
+  }
+}
+
+@media (max-width: 900px) {
+  .session.ticketing {
+    padding-bottom: 150px;
+  }
+
+  .ticket-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ticket-side {
+    position: fixed;
+    z-index: 20;
+    top: auto;
+    left: 50%;
+    bottom: 16px;
+    transform: translateX(-50%);
+    width: min(720px, calc(100% - 32px));
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 12px;
+    padding: 8px 8px 8px 8px;
+    border-radius: 32px;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    box-shadow: 0 12px 40px -12px rgba(0, 0, 0, 0.45);
+  }
+
+  .ticket-side:has(.note-composer, .ticket-notes, .recorder-error) {
+    border-radius: 22px;
+  }
+
+  .ticket-what,
+  .ticket-change > strong,
+  .ticket-change-hint,
+  .ticket-change-row .key,
+  .ticket-asked {
+    display: none;
+  }
+
+  .ticket-notes {
+    order: -1;
+    flex-basis: 100%;
+    margin: 0;
+    padding: 6px 8px 0;
+  }
+
+  .ticket-change {
+    flex: 1;
+    min-width: 0;
+    flex-direction: row;
+    align-items: center;
+    padding: 0;
+    border-top: 0;
+  }
+
+  .ticket-change:has(.note-composer, .recorder-error) {
+    order: -1;
+    flex-basis: 100%;
+    flex-direction: column;
+    align-items: stretch;
+    padding: 4px 6px 0;
+  }
+
+  .ticket-change.revising > strong {
+    display: block;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+
+  .ticket-change.revising .ticket-spinner {
+    order: -1;
+  }
+
+  .ticket-change.revising .ticket-change-row {
+    min-width: 0;
+  }
+
+  .ticket-change.revising .ticket-change-status {
+    display: none;
+  }
+
+  .ticket-change .recorder {
+    flex-direction: row;
+    min-width: 0;
+  }
+
+  .ticket-change .recorder-text > span,
+  .ticket-change .capture-hint {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ticket-publish {
+    width: auto;
+    flex-shrink: 0;
+    margin-left: auto;
+    height: 46px;
+    font-size: 14px;
+  }
+}
+
+/* ------------------------------------------------------------ done
+   After publishing: a calm full page, and on to the next ticket. */
+
+.ticket-done {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  text-align: center;
+  animation: rise 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.ticket-done-check {
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--ok-soft);
+  color: var(--rec);
+  font-size: 36px;
+  font-weight: 800;
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--rec) 40%, transparent);
+}
+
+.ticket-done-title {
+  margin: 0;
+  font-size: clamp(30px, 4vw, 40px);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+
+.ticket-done-sub {
+  margin: -6px 0 6px;
+  max-width: 34em;
+  font-size: 15px;
+  color: var(--muted);
+}
+
+.ticket-done-view {
+  font-size: 13px;
 }
