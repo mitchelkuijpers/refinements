@@ -1,0 +1,3 @@
+# See setup-linux.sh: the prebuilt FFmpeg wants x264 ABI 163. A missing directory is ignored.
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-L", "native=/usr/local/lib/x264-163"]
