@@ -1,7 +1,7 @@
 import type { Language } from "#domain/Session"
-import { Component, Mount } from "@effect/ui"
-import type { Html } from "@effect/ui/html"
 import { Cause, Effect } from "effect"
+import { Component, Mount } from "effect/ui"
+import type { Html } from "effect/ui/html"
 
 const MOVES: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }
 
