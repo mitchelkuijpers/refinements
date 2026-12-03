@@ -27,9 +27,10 @@ export const LanguageToggle = <M>(
   h: Html.H<M>,
   language: Language,
   onPick: (language: Language) => M,
-  disabled = false
+  disabled = false,
+  short = false
 ) =>
-  h.div.class("segmented").attrs({ role: "radiogroup", "aria-label": "Ticket language" })
+  h.div.class("segmented", short && "short").attrs({ role: "radiogroup", "aria-label": "Ticket language" })
     .onMount(MoveWithArrowKeys()).children(
       (["nl", "en"] as const).map((option) =>
         h.button.key(option).attrs({
@@ -37,9 +38,10 @@ export const LanguageToggle = <M>(
           role: "radio",
           "aria-checked": language === option ? "true" : "false",
           tabindex: language === option ? "0" : "-1",
-          "aria-disabled": disabled ? "true" : "false"
+          "aria-disabled": disabled ? "true" : "false",
+          ...(short ? { "aria-label": option === "nl" ? "Nederlands" : "English" } : {})
         }).class(language === option && "selected").on("click", onPick(option)).children(
-          option === "nl" ? "Nederlands" : "English"
+          short ? option.toUpperCase() : option === "nl" ? "Nederlands" : "English"
         )
       )
     )

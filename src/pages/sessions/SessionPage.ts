@@ -106,6 +106,7 @@ export const SessionPageMessage = UiSchema.TaggedEnum({
   ClickedCancelDecision: {},
   ToggledFragment: { segmentId: Schema.String },
   ToggledAllFragments: {},
+  ToggledFragmentsPanel: {},
   TimedFresh: { segmentId: Schema.String, until: Schema.Finite },
   ExpiredFresh: { segmentId: Schema.String },
   ReceivedSession: {
@@ -278,6 +279,7 @@ const SessionPageModel = Schema.Struct({
   grillStarted: Schema.Boolean,
   expandedFragments: Schema.Array(Schema.String),
   allFragments: Schema.Boolean,
+  fragmentsOpen: Schema.Boolean,
   error: Schema.NullOr(Schema.Struct({
     message: Schema.String,
     target: Schema.NullOr(Schema.String),
@@ -418,14 +420,10 @@ const view = SessionPageDef.view((h, model) =>
 )
 
 const SessionView = SessionPageDef.fragment((h, model: Model, session: Session) => {
-  const open = session.questions.filter((q) => q.status === "open")
-  const rounds = [...new Set(session.questions.map((q) => q.round))].sort((a, b) => b - a)
-  const busy = isBusy(session.agent)
-  const current = currentQuestion(session)
   const discussing = !grillEverStarted(model, session)
   const error = errorOf(model, session)
   const inlineError = error?.target === DISCUSSION && stageShown(model, session)
-  return h.div.class("session").onMount(
+  return h.div.class("session", discussing && "talk").onMount(
     ListenForSpaceBar({
       enabled: model.composing === null && model.editing === null && model.editingDecision === null
     }).pipe(Mount.map(() => SessionPageMessage.PressedSpace()))
@@ -439,22 +437,18 @@ const SessionView = SessionPageDef.fragment((h, model: Model, session: Session) 
         h.p.key(segment.id).children(`Added to the discussion: ${segment.text.slice(0, 120)}`)
       )
     ),
-    h.header.class("session-header").children(
-      h.div.class("session-heading").children(
-        h.a.class("back").attr("href", AppRoute.Repo.href({ params: { "*": session.issue.projectPath } })).children(
-          `← ${session.issue.projectPath.split("/").at(-1)}`
+    !discussing &&
+      h.header.class("session-header").children(
+        h.div.class("session-heading").children(
+          BackLink(h, session),
+          IssueLink(h, session, reference(session.issue)),
+          h.h1.class("session-title").children(session.issue.title)
         ),
-        h.a.class("ref").attrs({ href: session.issue.webUrl, target: "_blank", rel: "noreferrer" }).children(
-          reference(session.issue),
-          " ↗"
-        ),
-        h.h1.class("session-title").children(session.issue.title)
+        h.div.class("session-meta").children(
+          LanguageToggle(h, session.language, (language) => SessionPageMessage.ToggledLanguage({ language })),
+          Readiness(h, session.agent.readiness, "large", session.agent.readinessNote)
+        )
       ),
-      h.div.class("session-meta").children(
-        LanguageToggle(h, session.language, (language) => SessionPageMessage.ToggledLanguage({ language })),
-        Readiness(h, session.agent.readiness, "large", session.agent.readinessNote)
-      )
-    ),
     error !== null && !inlineError &&
       h.div.class("banner error").attr("role", "alert").children(
         h.span(error.message),
@@ -466,40 +460,128 @@ const SessionView = SessionPageDef.fragment((h, model: Model, session: Session) 
       h.div.class("banner error").attr("role", "alert").children(
         h.span(`Claude stopped: ${session.agent.error}`)
       ),
-    h.div.class("session-grid").children(
-      h.aside.class("context-column").children(
-        IssuePanel(h, session, issueOpenOf(model, session)),
-        (!discussing || decisionsOf(session).length > 0) && DecisionsPanel(h, model, session),
-        (!discussing || session.transcript.some((s) => s.kind === "answer")) && TranscriptPanel(h, session)
-      ),
-      h.main.class("stage-column").children(
-        DiscussionStage(h, model, session, inlineError ? error.message : null),
-        h.section.class("grill").children(
-          h.div.class("section-head").children(
-            h.h2.class("section-title").children("The grill"),
-            session.agent.readinessNote !== "" && h.p.class("muted small").children(session.agent.readinessNote)
-          ),
-          session.agent.status === "grilling"
-            ? AgentWorking(
-              h,
-              session.questions.length === 0 ? "Claude is reading the code…" : "Claude is digging into your answers…",
-              session.agent.activity
-            )
-            : GrillPrompt(h, session, open.length),
-          rounds.map((round) =>
-            h.div.key(`round-${round}`).class("round").children(
-              h.p.class("round-label").children(`Round ${round}`),
-              session.questions.filter((q) => q.round === round).map((q, index, all) =>
-                QuestionCard(h, model, session, q, index + 1, all.length, q.id === current?.id)
-              )
+    discussing
+      ? TalkStep(h, model, session, inlineError ? error.message : null)
+      : GrillSteps(h, model, session, inlineError ? error.message : null)
+  )
+})
+
+const BackLink = SessionPageDef.fragment((h, session: Session) =>
+  h.a.class("back").attr("href", AppRoute.Repo.href({ params: { "*": session.issue.projectPath } })).children(
+    `← ${session.issue.projectPath.split("/").at(-1)}`
+  )
+)
+
+const IssueLink = SessionPageDef.fragment((h, session: Session, label: string) =>
+  h.a.class("ref").attrs({ href: session.issue.webUrl, target: "_blank", rel: "noreferrer" }).children(label, " ↗")
+)
+
+const GrillSteps = SessionPageDef.fragment((h, model: Model, session: Session, inlineError: string | null) => {
+  const open = session.questions.filter((q) => q.status === "open")
+  const rounds = [...new Set(session.questions.map((q) => q.round))].sort((a, b) => b - a)
+  const current = currentQuestion(session)
+  return h.div.class("session-grid").children(
+    h.aside.class("context-column").children(
+      IssuePanel(h, session, issueOpenOf(model, session)),
+      DecisionsPanel(h, model, session),
+      TranscriptPanel(h, session)
+    ),
+    h.main.class("stage-column").children(
+      DiscussionStage(h, model, session, inlineError),
+      h.section.class("grill").children(
+        h.div.class("section-head").children(
+          h.h2.class("section-title").children("The grill"),
+          session.agent.readinessNote !== "" && h.p.class("muted small").children(session.agent.readinessNote)
+        ),
+        session.agent.status === "grilling"
+          ? AgentWorking(
+            h,
+            session.questions.length === 0 ? "Claude is reading the code…" : "Claude is digging into your answers…",
+            session.agent.activity
+          )
+          : GrillPrompt(h, session, open.length),
+        rounds.map((round) =>
+          h.div.key(`round-${round}`).class("round").children(
+            h.p.class("round-label").children(`Round ${round}`),
+            session.questions.filter((q) => q.round === round).map((q, index, all) =>
+              QuestionCard(h, model, session, q, index + 1, all.length, q.id === current?.id)
             )
           )
-        ),
-        DraftSection(h, model, session, busy)
-      )
+        )
+      ),
+      DraftSection(h, model, session, isBusy(session.agent))
     )
   )
 })
+
+const TalkStep = SessionPageDef.fragment((h, model: Model, session: Session, inlineError: string | null) => {
+  const fragments = [...discussionOf(session)].reverse()
+  const count = fragments.length
+  const label = count > 0 ? "Keep talking" : "Start talking"
+  const busy = model.recording !== null || model.transcribing !== null || model.starting !== null
+  const idle = !busy && !session.capture
+  const composing = model.composing === DISCUSSION
+  const canType = !composing && model.recording === null
+  const pickLanguage = (language: Language) => SessionPageMessage.ToggledLanguage({ language })
+  return h.div.class("talk-grid").children(
+    h.article.class("talk-issue").children(
+      h.div.class("talk-crumbs").children(
+        h.span.children(BackLink(h, session), " · ", IssueLink(h, session, `#${session.issue.iid}`)),
+        h.div.class("talk-lang narrow-only").children(LanguageToggle(h, session.language, pickLanguage, false, true))
+      ),
+      h.h1.class("talk-title").children(session.issue.title),
+      IssueBody(h, session)
+    ),
+    h.aside.class("talk-side", model.fragmentsOpen && "fragments-open").attr("aria-label", "Talk it through")
+      .children(
+        h.div.class("talk-lang wide-only").children(LanguageToggle(h, session.language, pickLanguage, false, true)),
+        h.div.class("talk-recorder").children(
+          Recorder_(h, model, session, DISCUSSION, label, false, TalkHint(h, fragments[0], composing)),
+          !idle && canType && TypeNote(h, "talk-type-busy wide-only", "type a note")
+        ),
+        h.div.class("talk-panels").children(
+          inlineError !== null && RecorderAlert(h, inlineError),
+          NoteComposer(h, model, DISCUSSION, "Type what was said…"),
+          h.div.class("talk-fragments").attr("id", "talk-fragments").children(
+            DiscussionFragments(h, model, session, fragments, false)
+          )
+        ),
+        h.div.class("talk-actions").children(
+          canType && (count > 0 || !idle) && TypeNote(h, "talk-type narrow-only", "Type"),
+          count > 0 &&
+            h.button.class("talk-count narrow-only").attrs({
+              type: "button",
+              "aria-expanded": model.fragmentsOpen ? "true" : "false",
+              "aria-controls": "talk-fragments"
+            }).on("click", SessionPageMessage.ToggledFragmentsPanel()).children(
+              `${count} ${count === 1 ? "fragment" : "fragments"} ${model.fragmentsOpen ? "▾" : "▴"}`
+            ),
+          h.button.class("button talk-grill", count > 0 && "primary").attr("type", "button").disabled(busy)
+            .on("click", SessionPageMessage.ClickedGrill()).children("Grill us →")
+        )
+      )
+  )
+})
+
+const TypeNote = SessionPageDef.fragment((h, className: string, text: string) =>
+  h.button.class("link", className).attr("type", "button")
+    .on("click", SessionPageMessage.ClickedType({ target: DISCUSSION })).children(text)
+)
+
+const TalkHint = SessionPageDef.fragment((h, latest: Segment | undefined, composing: boolean) => [
+  latest !== undefined && h.span.class("talk-last").children(`“${latest.text}”`),
+  !composing &&
+  h.span.class("talk-hint").children("or press ", h.kbd.children("space"), " · ", TypeNote(h, "", "type a note"))
+])
+
+const RecorderAlert = SessionPageDef.fragment((h, message: string) =>
+  h.div.class("banner error recorder-error").attr("role", "alert").children(
+    h.span(message),
+    h.button.class("link").attr("type", "button").on("click", SessionPageMessage.ClickedDismissError()).children(
+      "Dismiss"
+    )
+  )
+)
 
 const IssuePanel = SessionPageDef.fragment((h, session: Session, open: boolean) =>
   h.section.class("panel issue-panel", open && "open").children(
@@ -508,29 +590,31 @@ const IssuePanel = SessionPageDef.fragment((h, session: Session, open: boolean) 
         h.span.class("panel-title").children("Original issue"),
         h.span.class("chevron").attr("aria-hidden", "true").children(open ? "–" : "+")
       ),
-    h.div.class("panel-body").children(
-      session.issue.labels.length > 0 &&
-        h.div.class("labels").children(
-          session.issue.labels.map((label) => h.span.key(label).class("label-chip").children(label))
-        ),
-      session.issue.description.trim() === ""
-        ? h.p.class("muted").children("No description yet.")
-        : Markdown(h, session.issue.description),
-      session.issue.comments.length > 0 &&
-        h.div.class("comments").children(
-          h.p.class("eyebrow").children(`${session.issue.comments.length} comments`),
-          session.issue.comments.map((comment, index) =>
-            h.div.key(String(index)).class("comment").children(
-              h.strong(comment.author),
-              comment.at !== undefined &&
-                h.span.class("muted small").children(` · ${shortDate(comment.at, session.language)}`),
-              Markdown(h, comment.body)
-            )
-          )
-        )
-    )
+    h.div.class("panel-body").children(IssueBody(h, session))
   )
 )
+
+const IssueBody = SessionPageDef.fragment((h, session: Session) => [
+  session.issue.labels.length > 0 &&
+  h.div.class("labels").children(
+    session.issue.labels.map((label) => h.span.key(label).class("label-chip").children(label))
+  ),
+  session.issue.description.trim() === ""
+    ? h.p.class("muted").children("No description yet.")
+    : Markdown(h, session.issue.description),
+  session.issue.comments.length > 0 &&
+  h.div.class("comments").children(
+    h.p.class("eyebrow").children(`${session.issue.comments.length} comments`),
+    session.issue.comments.map((comment, index) =>
+      h.div.key(String(index)).class("comment").children(
+        h.strong(comment.author),
+        comment.at !== undefined &&
+          h.span.class("muted small").children(` · ${shortDate(comment.at, session.language)}`),
+        Markdown(h, comment.body)
+      )
+    )
+  )
+])
 
 const CommentLink = SessionPageDef.fragment((h, comment: CommentSource, language: Language) => {
   const label = comment.at === null ? comment.author : `${comment.author}, ${shortDate(comment.at, language)}`
@@ -732,7 +816,8 @@ const Recorder_ = SessionPageDef.fragment((
   session: Session,
   target: string,
   label: string,
-  compact: boolean
+  compact: boolean,
+  hint?: ReturnType<typeof TalkHint>
 ) => {
   const engine = engineOf(h)
   const capture = session.capture ?? null
@@ -782,11 +867,11 @@ const Recorder_ = SessionPageDef.fragment((
       .on("click", SessionPageMessage.ClickedRecord({ target })).children(MicIcon(h)),
     h.div.class("recorder-text").children(
       h.strong(label),
-      !compact && h.span.class("muted small").children(
+      hint ?? (!compact && h.span.class("muted small").children(
         engine !== null && recordsByItself(engine)
           ? "Press the button or the space bar: Biscotti records, and labels who said what."
           : "Press the button or the space bar, then just talk."
-      )
+      ))
     )
   )
 })
@@ -852,13 +937,7 @@ const DiscussionStage = SessionPageDef.fragment((h, model: Model, session: Sessi
       )
     ),
     Recorder_(h, model, session, DISCUSSION, "Record discussion", false),
-    inlineError !== null &&
-      h.div.class("banner error recorder-error").attr("role", "alert").children(
-        h.span(inlineError),
-        h.button.class("link").attr("type", "button").on("click", SessionPageMessage.ClickedDismissError()).children(
-          "Dismiss"
-        )
-      ),
+    inlineError !== null && RecorderAlert(h, inlineError),
     model.composing === DISCUSSION
       ? NoteComposer(h, model, DISCUSSION, "Type what was said…")
       : h.button.class("link small").attr("type", "button").on(
@@ -866,7 +945,7 @@ const DiscussionStage = SessionPageDef.fragment((h, model: Model, session: Sessi
         SessionPageMessage.ClickedType({ target: DISCUSSION })
       )
         .children("or type a note"),
-    DiscussionFragments(h, model, session, fragments)
+    DiscussionFragments(h, model, session, fragments, true)
   )
 })
 
@@ -874,10 +953,11 @@ const DiscussionFragments = SessionPageDef.fragment((
   h,
   model: Model,
   session: Session,
-  fragments: ReadonlyArray<Segment>
+  fragments: ReadonlyArray<Segment>,
+  limited: boolean
 ) => {
   const fresh = freshIdsOf(model, session)
-  const shown = model.allFragments ? fragments : fragments.slice(0, SHOWN_FRAGMENTS)
+  const shown = model.allFragments || !limited ? fragments : fragments.slice(0, SHOWN_FRAGMENTS)
   return h.div.class("fragments").children(
     fragments.length === 0
       ? h.p.class("fragments-empty muted small").children(
@@ -893,7 +973,7 @@ const DiscussionFragments = SessionPageDef.fragment((
         h.ol.class("fragment-list").children(
           shown.map((segment) => FragmentItem(h, model, segment, fresh.includes(segment.id)))
         ),
-        fragments.length > SHOWN_FRAGMENTS &&
+        limited && fragments.length > SHOWN_FRAGMENTS &&
         h.button.class("link small fragments-more").attrs({
           type: "button",
           "aria-expanded": model.allFragments ? "true" : "false"
@@ -1262,6 +1342,7 @@ export const SessionPageNoDeps = SessionPageDef.make({
     grillStarted: false,
     expandedFragments: [],
     allFragments: false,
+    fragmentsOpen: false,
     error: null
   }),
   update: {
@@ -1310,7 +1391,7 @@ export const SessionPageNoDeps = SessionPageDef.make({
           : null
       }).run(run($.props.id, ApiAction.CancelCapture({ questionId: capture.questionId })))
     },
-    ClickedType: ($, { target }) => $.evolve({ composing: target, note: "" }),
+    ClickedType: ($, { target }) => $.evolve({ composing: target, note: "", fragmentsOpen: false }),
     UpdatedNote: ($, { text }) => $.evolve({ note: text }),
     SubmittedNote: ($) =>
       $.model.composing === null || $.model.note.trim() === ""
@@ -1376,6 +1457,7 @@ export const SessionPageNoDeps = SessionPageDef.make({
         expandedFragments: (ids) => ids.includes(segmentId) ? ids.filter((id) => id !== segmentId) : [...ids, segmentId]
       }),
     ToggledAllFragments: ($) => $.evolve({ allFragments: (all) => !all }),
+    ToggledFragmentsPanel: ($) => $.evolve({ fragmentsOpen: (open) => !open }),
     TimedFresh: ($, { segmentId, until }) =>
       $.evolve({
         fresh: (marks) =>
