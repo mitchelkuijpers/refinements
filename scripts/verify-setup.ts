@@ -1007,13 +1007,13 @@ const verifyBrowserReady = async () => {
   )
   check(
     "…and the session transcribes it as before",
-    await t.seen(".talk-side .fragment-text", "Heard ", 20_000),
+    await t.seen(".fragments .fragment-text", "Heard ", 20_000),
     await page.locator(".app").innerText().catch(() => "")
   )
   check(
-    "…into the side column, marked as just added",
-    (await page.locator(".talk-side .fragment.fresh .fragment-badge").count()) === 1,
-    await page.locator(".talk-side .fragments").innerText().catch(() => "")
+    "…into the talk step, marked as just added",
+    (await page.locator(".fragments .fragment.fresh .fragment-badge").count()) === 1,
+    await page.locator(".fragments").innerText().catch(() => "")
   )
   await t.close()
 }

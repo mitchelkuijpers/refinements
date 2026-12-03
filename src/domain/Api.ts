@@ -112,7 +112,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
   }))
   .add(HttpApiEndpoint.post("startCapture", "/sessions/:id/capture", {
     params: sessionId,
-    payload: Schema.Struct({ question: Schema.NullOr(Schema.String) }),
+    payload: Schema.Struct({ question: Schema.NullOr(Schema.String), revision: Schema.optionalKey(Schema.Boolean) }),
     success: Session,
     error: [SessionNotFound, BadRequest, TranscriberError]
   }))
@@ -148,7 +148,20 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
     params: sessionId,
     payload: Draft,
     success: Session,
-    error: SessionNotFound
+    error: [SessionNotFound, BadRequest]
+  }))
+  .add(HttpApiEndpoint.post("revise", "/sessions/:id/draft/revise", {
+    params: sessionId,
+    payload: Schema.Struct({ instruction: Schema.String }),
+    success: Session,
+    error: [SessionNotFound, BadRequest]
+  }))
+  .add(HttpApiEndpoint.post("reviseRecording", "/sessions/:id/draft/revise/recording", {
+    params: sessionId,
+    query: { ms: Schema.FiniteFromString, mime: Schema.String },
+    payload: Schema.Uint8Array.pipe(HttpApiSchema.asUint8Array()),
+    success: Session,
+    error: [SessionNotFound, BadRequest, NoSpeech, TranscriberError]
   }))
   .add(HttpApiEndpoint.post("skip", "/sessions/:id/questions/:question/skip", {
     params: { ...sessionId, question: Schema.String },

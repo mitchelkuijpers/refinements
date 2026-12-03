@@ -263,42 +263,161 @@ const grill = (session: Session, ask: GrillAsk, onActivity: OnActivity) =>
     return { output, agentSessionId: undefined }
   })
 
+const headings = (language: Language) => ({
+  goal: t(language, "Doel en context", "Goal and context"),
+  scope: "Scope",
+  outOfScope: t(language, "Buiten scope", "Out of scope"),
+  acceptance: t(language, "Acceptatiecriteria", "Acceptance criteria"),
+  technical: t(language, "Technische notities", "Technical notes"),
+  open: t(language, "Open vragen", "Open questions")
+})
+
 const draft = (session: Session, onActivity: OnActivity) =>
   Effect.gen(function*() {
     const { language } = session
     yield* pretend(onActivity, ["Reading the transcript", "Writing the ticket"])
-    const answers = session.questions
-      .filter((q) => q.status === "answered")
-      .map((q) => {
-        const said = session.transcript.filter((s) => s.questionId === q.id).map((s) => s.text).join(" ")
-        return `- **${q.text}** ${said}`
-      })
+    const items = checklistOf(session)
+    const note = (key: ChecklistKey) => items.find((i) => i.key === key)
+    const settled = (key: ChecklistKey, otherwise: string) => {
+      const item = note(key)
+      return item?.clear && item.note !== "" ? item.note : otherwise
+    }
+    const pending = t(language, "Nog niet besloten, zie open vragen.", "Not decided yet, see open questions.")
     const decided = liveDecisions(session).map((d) => `- ${d.text}`)
-    const openItems = checklistOf(session).filter((i) => !i.clear).map((i) =>
+    const openItems = items.filter((i) => !i.clear).map((i) =>
       `- **${i.label}:** ${i.note || t(language, "nog niet besproken.", "not discussed yet.")}`
     )
+    const heading = headings(language)
     const output: Draft = {
       title: session.issue.title,
       description: [
-        `## ${t(language, "Doel", "Goal")}`,
+        `## ${heading.goal}`,
         session.issue.description || t(language, "(geen beschrijving)", "(no description)"),
         "",
-        `## ${t(language, "Besproken", "Discussed")}`,
-        ...(answers.length > 0 ? answers : [t(language, "- Nog niets beantwoord.", "- Nothing answered yet.")]),
+        settled("goal", ""),
         "",
-        `## ${t(language, "Besluiten", "Decisions")}`,
-        ...(decided.length > 0 ? decided : [t(language, "- Nog niets besloten.", "- Nothing decided yet.")]),
+        `## ${heading.scope}`,
+        `- ${settled("scope", pending)}`,
+        ...decided,
+        `- ${
+          t(language, "Een aangepast antwoord is gemarkeerd als aangepast.", "A changed answer is marked as changed.")
+        }`,
+        `- ${
+          t(
+            language,
+            "De sessielijst laat zien welke sessies een aangepast antwoord hebben.",
+            "The session list shows which sessions have a changed answer."
+          )
+        }`,
         "",
-        `## ${t(language, "Acceptatiecriteria", "Acceptance criteria")}`,
-        `- [ ] ${t(language, "Werkt zoals hierboven besproken.", "Works as discussed above.")}`,
+        `## ${heading.outOfScope}`,
+        `- ${settled("outOfScope", pending)}`,
         "",
-        `## ${t(language, "Open vragen", "Open questions")}`,
-        ...(openItems.length > 0 ? openItems : [t(language, "- Geen.", "- None.")]),
+        `## ${heading.acceptance}`,
+        `- [ ] ${settled("acceptance", pending)}`,
+        `- [ ] ${
+          t(
+            language,
+            "Een antwoord aanpassen werkt ook nadat het is uitgeschreven.",
+            "Changing an answer works after it was transcribed."
+          )
+        }`,
         "",
-        `_${t(language, "Demomodus: geschreven zonder Claude.", "Demo mode: written without Claude.")}_`
-      ].join("\n")
+        `## ${heading.technical}`,
+        `- ${settled("technical", pending)}`,
+        "- `src/pages/sessions/SessionPage.ts`, `server/TranscriptNote.ts`",
+        "",
+        `## ${heading.open}`,
+        ...(openItems.length > 0 ? openItems : [t(language, "- Geen.", "- None.")])
+      ].filter((line, index, all) => !(line === "" && all[index - 1] === "")).join("\n")
     }
     return { output, agentSessionId: undefined }
+  })
+
+interface Part {
+  readonly heading: string | null
+  readonly lines: ReadonlyArray<string>
+}
+
+const partsOf = (description: string): ReadonlyArray<Part> =>
+  description.split("\n").reduce<Array<Part>>((parts, line) => {
+    const heading = line.match(/^##\s+(.*)$/)
+    if (heading) return [...parts, { heading: heading[1]!.trim(), lines: [] }]
+    const last = parts.at(-1)
+    return last === undefined
+      ? [{ heading: null, lines: [line] }]
+      : [...parts.slice(0, -1), { ...last, lines: [...last.lines, line] }]
+  }, [])
+
+const joined = (parts: ReadonlyArray<Part>) =>
+  parts.map((p) => [...(p.heading === null ? [] : [`## ${p.heading}`]), ...p.lines].join("\n")).join("\n")
+
+const words = (text: string) => new Set(text.toLowerCase().match(/[\p{L}\d]{4,}/gu) ?? [])
+
+const scriptedRevision = (session: Session, instruction: string): Draft => {
+  const ticket = session.draft ?? { title: session.issue.title, description: "" }
+  const heading = headings(session.language)
+  const parts = partsOf(ticket.description)
+  const find = (name: string) => parts.findIndex((p) => p.heading === name)
+  const bullets = (part: Part) => part.lines.filter((l) => l.startsWith("- "))
+  const asked = instruction.toLowerCase()
+  const scope = find(heading.scope)
+  const out = find(heading.outOfScope)
+  if (
+    /out of scope|buiten (de )?scope|follow-up|vervolg|leave out|take .*out|haal .*weg/.test(asked) && scope >= 0 &&
+    out >= 0
+  ) {
+    const wanted = words(instruction)
+    const candidates = bullets(parts[scope]!)
+    const scored = candidates.map((line) => [...words(line)].filter((w) => wanted.has(w)).length)
+    const best = Math.max(0, ...scored)
+    const moved = best > 0 ? candidates[scored.indexOf(best)]! : candidates.at(-1)
+    if (moved !== undefined) {
+      const next = parts.map((part, index) => {
+        if (index === scope) return { ...part, lines: part.lines.filter((l) => l !== moved) }
+        if (index !== out) return part
+        const lastBullet = part.lines.findLastIndex((l) => l.startsWith("- "))
+        const lines = [...part.lines]
+        lines.splice(lastBullet + 1, 0, `${moved}${t(session.language, " Een vervolgticket.", " A follow-up ticket.")}`)
+        return { ...part, lines }
+      })
+      return { title: ticket.title, description: joined(next) }
+    }
+  }
+  if (/decision|besluit/.test(asked)) {
+    const missing = liveDecisions(session).filter((d) => !ticket.description.includes(d.text))
+    const next = parts.map((part, index) => {
+      if (index !== scope) return part
+      const lastBullet = part.lines.findLastIndex((l) => l.startsWith("- "))
+      const lines = [...part.lines]
+      lines.splice(lastBullet + 1, 0, ...missing.map((d) => `- ${d.text}`))
+      return { ...part, lines }
+    })
+    return { title: ticket.title, description: joined(next) }
+  }
+  const target = /accept|criteri|test/.test(asked)
+    ? find(heading.acceptance)
+    : /technical|technisch|code|file|bestand/.test(asked)
+    ? find(heading.technical)
+    : /question|vraag/.test(asked)
+    ? find(heading.open)
+    : scope
+  if (target < 0) return ticket
+  const bullet = `- ${target === find(heading.acceptance) ? "[ ] " : ""}${instruction.trim().replace(/\.?$/, ".")}`
+  const next = parts.map((part, index) => {
+    if (index !== target) return part
+    const lastBullet = part.lines.findLastIndex((l) => l.startsWith("- "))
+    const lines = [...part.lines]
+    lines.splice(lastBullet + 1, 0, bullet)
+    return { ...part, lines }
+  })
+  return { title: ticket.title, description: joined(next) }
+}
+
+const revise = (session: Session, instruction: string, onActivity: OnActivity) =>
+  Effect.gen(function*() {
+    yield* pretend(onActivity, ["Reading the ticket", "Changing what was asked", "Checking the rest stayed the same"])
+    return { output: scriptedRevision(session, instruction), agentSessionId: undefined }
   })
 
 const triage = (inputs: ReadonlyArray<TriageInput>, language: Language) =>
@@ -341,6 +460,7 @@ export const layer = Layer.succeed(
     lastKnownReady: Effect.succeed(true),
     grill,
     draft,
+    revise,
     triage
   })
 )

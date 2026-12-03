@@ -81,6 +81,11 @@ export class Claude extends Context.Service<Claude, {
     onActivity: OnActivity
   ) => Effect.Effect<AgentRun<GrillOutput>, ClaudeError>
   readonly draft: (session: StoredSession, onActivity: OnActivity) => Effect.Effect<AgentRun<Draft>, ClaudeError>
+  readonly revise: (
+    session: StoredSession,
+    instruction: string,
+    onActivity: OnActivity
+  ) => Effect.Effect<AgentRun<Draft>, ClaudeError>
   readonly triage: (inputs: ReadonlyArray<TriageInput>, language: Language) => Effect.Effect<Triage, ClaudeError>
 }>()("refinements/Claude") {
   static readonly layer = Layer.unwrap(Effect.gen(function*() {
@@ -331,6 +336,7 @@ const segmentText = (session: Session, from: number) => {
       const question = session.questions.find((q) => q.id === segment.questionId)
       return `Answer to q:${segment.questionId} "${question?.text ?? ""}":\n${segment.text}`
     }
+    if (segment.kind === "revision") return `Asked to change the written ticket:\n${segment.text}`
     return `Discussion:\n${segment.text}`
   })
   return lines.length === 0 ? "(nothing new was said)" : lines.join("\n\n")
@@ -433,6 +439,40 @@ goal and context, scope, out of scope, acceptance criteria as a task list
 \`path/to/file.ts\`, and open questions. Only state decisions the team actually
 made; anything still undecided goes under open questions. Be concise. Don't
 include the transcript; it is attached separately.`
+
+const currentTicket = (session: Session) =>
+  `## The ticket as it stands
+# ${session.draft?.title ?? ""}
+
+${session.draft?.description ?? ""}`
+
+const reviseAsk = (session: Session, instruction: string) =>
+  `## What the team asks to change
+${instruction}
+
+Revise the ticket. Change only what the team asked for, and keep everything
+else word for word: the same title, sections, headings, order, wording and
+Markdown. When the change touches more than one section (for example, moving
+something from scope to out of scope), change each of those sections and
+nothing more. Write in ${languageName(session.language)}. Return the whole ticket: the
+title and the full description.`
+
+const revisePrompt = (session: Session, instruction: string) =>
+  `${issueContext(session)}
+
+## Full refinement transcript
+${segmentText(session, 0)}${confirmedDecisions(session)}
+
+${currentTicket(session)}
+
+${reviseAsk(session, instruction)}`
+
+const reviseResumed = (session: Session, instruction: string) =>
+  `${confirmedDecisions(session).trim()}
+
+${currentTicket(session)}
+
+${reviseAsk(session, instruction)}`
 
 const describeTool = (path: Path.Path, cwd: string, name: string, input: Record<string, unknown>) => {
   const text = (value: unknown) => (typeof value === "string" ? value : "")
@@ -746,6 +786,17 @@ const layerLive = Layer.effect(
           onActivity
         ).pipe(
           Effect.withSpan("Claude.draft")
+        ),
+      revise: (session, instruction, onActivity) =>
+        resumeOrStartFresh(
+          session,
+          revisePrompt(session, instruction),
+          reviseResumed(session, instruction),
+          draftSchema(session.issue.provider),
+          Draft,
+          onActivity
+        ).pipe(
+          Effect.withSpan("Claude.revise")
         ),
       triage: (inputs, language) => {
         const issues = inputs.map(({ blockedBy, issue }) =>

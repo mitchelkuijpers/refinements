@@ -24,7 +24,7 @@ export const Issue = Schema.Struct({
 })
 export type Issue = typeof Issue.Type
 
-export const SegmentKind = Schema.Literals(["discussion", "answer"])
+export const SegmentKind = Schema.Literals(["discussion", "answer", "revision"])
 export type SegmentKind = typeof SegmentKind.Type
 
 export const Segment = Schema.Struct({
@@ -109,7 +109,7 @@ export type ChecklistItem = typeof ChecklistItem.Type
 export const GrillAsk = Schema.Literals(["next", "open", "more"])
 export type GrillAsk = typeof GrillAsk.Type
 
-export const AgentStatus = Schema.Literals(["idle", "grilling", "drafting", "failed"])
+export const AgentStatus = Schema.Literals(["idle", "grilling", "drafting", "revising", "failed"])
 export type AgentStatus = typeof AgentStatus.Type
 
 export const Agent = Schema.Struct({
@@ -160,6 +160,7 @@ export type SessionSummary = typeof SessionSummary.Type
 export const Config = Schema.Struct({
   provider: Provider,
   trackerConfigured: Schema.Boolean,
+  labels: Schema.Struct({ toRefine: Schema.String, refined: Schema.String }),
   transcriber: Transcriber,
   claudeReady: Schema.Boolean,
   language: Schema.NullOr(Language),
@@ -187,7 +188,8 @@ export const hasChecklist = (session: Session) => session.agent.checklist !== un
 
 export const clearCount = (session: Session) => checklistOf(session).filter((i) => i.clear).length
 
-export const isBusy = (agent: Agent) => agent.status === "grilling" || agent.status === "drafting"
+export const isBusy = (agent: Agent) =>
+  agent.status === "grilling" || agent.status === "drafting" || agent.status === "revising"
 
 export const decisionsOf = (session: Session): ReadonlyArray<Decision> => session.decisions ?? []
 
