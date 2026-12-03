@@ -46,13 +46,17 @@ export const LanguageToggle = <M>(
       )
     )
 
-export const Readiness = <M>(h: Html.H<M>, value: number, size: "small" | "large", note = "") => {
+export const Readiness = <M>(h: Html.H<M>, clear: number, total: number, size: "small" | "large") => {
   const radius = size === "large" ? 30 : 16
   const stroke = size === "large" ? 4 : 3.5
   const box = (radius + stroke) * 2
   const circumference = 2 * Math.PI * radius
-  const tone = value >= 80 ? "ok" : value >= 50 ? "mid" : "low"
-  return h.div.class("readiness", `readiness-${size}`, `tone-${tone}`).attr("title", note).children(
+  const share = total === 0 ? 0 : clear / total
+  const tone = share >= 1 ? "ok" : share >= 0.5 ? "mid" : "low"
+  return h.div.class("readiness", `readiness-${size}`, `tone-${tone}`).attrs({
+    role: "img",
+    "aria-label": `${clear} of ${total} clear`
+  }).children(
     h.svg.attrs({ width: String(box), height: String(box), viewBox: `0 0 ${box} ${box}`, "aria-hidden": "true" })
       .children(
         h.circle.class("track").attrs({
@@ -66,12 +70,12 @@ export const Readiness = <M>(h: Html.H<M>, value: number, size: "small" | "large
           cy: String(box / 2),
           r: String(radius),
           "stroke-width": String(stroke),
-          "stroke-dasharray": `${(circumference * value) / 100} ${circumference}`,
+          "stroke-dasharray": `${circumference * share} ${circumference}`,
           transform: `rotate(-90 ${box / 2} ${box / 2})`
         })
       ),
-    h.span.class("readiness-value").children(`${value}`),
-    size === "large" && h.span.class("readiness-label").children("ready")
+    h.span.class("readiness-value").attr("aria-hidden", "true").children(`${clear}/${total}`),
+    size === "large" && h.span.class("readiness-label").attr("aria-hidden", "true").children("clear")
   )
 }
 

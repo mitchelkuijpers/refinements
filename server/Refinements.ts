@@ -11,6 +11,7 @@ import { turnsToText } from "../src/domain/Capture.ts"
 import type { Backlog, Project, Triage } from "../src/domain/Project.ts"
 import { providerName } from "../src/domain/Provider.ts"
 import {
+  CHECKLIST,
   type CommentSource,
   type Config as AppConfig,
   type Decision,
@@ -18,6 +19,7 @@ import {
   decisionsOf,
   type DecisionStatus,
   type Draft,
+  type GrillAsk,
   isEarlierRefinement,
   type Language,
   type Question,
@@ -73,7 +75,11 @@ export class Refinements extends Context.Service<Refinements, {
     text: string,
     questionId: string | null
   ) => Effect.Effect<StoredSession, SessionNotFound | BadRequest>
-  readonly startAgent: (id: string, kind: "grilling" | "drafting") => Effect.Effect<StoredSession, SessionNotFound>
+  readonly startAgent: (
+    id: string,
+    kind: "grilling" | "drafting",
+    ask?: GrillAsk
+  ) => Effect.Effect<StoredSession, SessionNotFound>
   readonly saveDraft: (id: string, draft: Draft) => Effect.Effect<StoredSession, SessionNotFound>
   readonly skip: (id: string, questionId: string) => Effect.Effect<StoredSession, SessionNotFound>
   readonly finishQuestion: (
@@ -216,11 +222,11 @@ export class Refinements extends Context.Service<Refinements, {
           return decisions
         })
 
-      const grill = (id: string) =>
+      const grill = (id: string, ask: GrillAsk) =>
         Effect.gen(function*() {
           const current = yield* store.load(id)
           const cursor = current.transcript.length
-          const { agentSessionId, output } = yield* claude.grill(current, appendActivity(id))
+          const { agentSessionId, output } = yield* claude.grill(current, ask, appendActivity(id))
           const codeRefs = yield* Effect.forEach(output.questions, (q) => withSnippets(current.repoPath, q.codeRefs))
           return yield* store.update(id, (s) =>
             Effect.gen(function*() {
@@ -246,8 +252,11 @@ export class Refinements extends Context.Service<Refinements, {
                   activity: [],
                   error: null,
                   startedAt: null,
-                  readiness: output.readiness,
-                  readinessNote: output.readinessNote
+                  checklist: CHECKLIST.map(({ key }) => ({
+                    key,
+                    clear: output.checklist[key].clear,
+                    note: output.checklist[key].note.trim()
+                  }))
                 }
               }
             }))
@@ -266,15 +275,29 @@ export class Refinements extends Context.Service<Refinements, {
           }))
         })
 
-      const startAgent = Effect.fn("Refinements.startAgent")(function*(id: string, kind: "grilling" | "drafting") {
+      const startAgent = Effect.fn("Refinements.startAgent")(function*(
+        id: string,
+        kind: "grilling" | "drafting",
+        ask: GrillAsk = "next"
+      ) {
         const session = yield* store.load(id)
         if (session.agent.status === "grilling" || session.agent.status === "drafting") return session
         const startedAt = yield* now
         const started = yield* store.update(id, (s) => ({
           ...s,
+          questions: s.questions.map((q) =>
+            q.status !== "open"
+              ? q
+              : {
+                ...q,
+                status: s.transcript.some((t) => t.questionId === q.id)
+                  ? "answered" as const
+                  : "skipped" as const
+              }
+          ),
           agent: { ...s.agent, status: kind, activity: [], error: null, startedAt }
         }))
-        const work = kind === "grilling" ? grill(id) : draft(id)
+        const work = kind === "grilling" ? grill(id, ask) : draft(id)
         yield* FiberMap.run(
           oneAgentRunPerSession,
           id,
@@ -451,7 +474,7 @@ export class Refinements extends Context.Service<Refinements, {
             transcript: [],
             questions: [],
             decisions: [],
-            agent: { status: "idle", activity: [], error: null, readiness: 0, readinessNote: "" },
+            agent: { status: "idle", activity: [], error: null },
             draft: null,
             publishedAt: null
           })

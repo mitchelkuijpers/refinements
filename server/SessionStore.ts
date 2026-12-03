@@ -1,6 +1,6 @@
 import { Config, Context, Effect, FileSystem, Layer, Path, Schema, Semaphore } from "effect"
 import { SessionNotFound } from "../src/domain/Api.ts"
-import { reference, Session, type SessionSummary } from "../src/domain/Session.ts"
+import { clearCount, reference, Session, type SessionSummary } from "../src/domain/Session.ts"
 
 export const StoredSession = Schema.Struct({
   ...Session.fields,
@@ -106,7 +106,7 @@ export class SessionStore extends Context.Service<SessionStore, {
             reference: reference(s.issue),
             questions: s.questions.length,
             answered: s.questions.filter((q) => q.status === "answered").length,
-            readiness: s.agent.readiness,
+            clear: clearCount(s),
             publishedAt: s.publishedAt
           })))
       })

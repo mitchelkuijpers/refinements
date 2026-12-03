@@ -772,7 +772,7 @@ const verifyBrowserHex = async () => {
   await page.unroute("**/api/sessions/*/recordings*")
   await recorderError.getByRole("button", { name: "Dismiss" }).click()
 
-  await page.route("**/api/sessions/*/grill", (route) => route.abort())
+  await page.route("**/api/sessions/*/grill*", (route) => route.abort())
   await page.getByRole("button", { name: "Grill us" }).click()
   await seen("a first grill that fails says so in the top banner", ".session > .banner.error")
   check(
@@ -780,7 +780,7 @@ const verifyBrowserHex = async () => {
     (await page.locator(".decisions-panel").count()) === 1 &&
       ((await page.locator(".transcript-panel").textContent()) ?? "").includes("A note typed while Hex works")
   )
-  await page.unroute("**/api/sessions/*/grill")
+  await page.unroute("**/api/sessions/*/grill*")
   await topBanner.getByRole("button", { name: "Dismiss" }).click()
   await page.getByRole("button", { name: "Grill us" }).click()
   await seen("while Claude works, the page waits with it", ".grill-wait", "Claude is reading the code")

@@ -4,6 +4,7 @@ import {
   ApiError,
   type Config,
   type DecisionStatus,
+  type GrillAsk,
   type Language,
   type Session,
   type SessionSummary
@@ -33,7 +34,7 @@ export class Api extends Context.Service<Api, {
   importCapture(id: string, captureId: string): Effect.Effect<Session, ApiError>
   cancelCapture(id: string): Effect.Effect<Session, ApiError>
   addNote(id: string, text: string, questionId: string | null): Effect.Effect<Session, ApiError>
-  grill(id: string): Effect.Effect<Session, ApiError>
+  grill(id: string, ask: GrillAsk): Effect.Effect<Session, ApiError>
   draft(id: string): Effect.Effect<Session, ApiError>
   saveDraft(id: string, draft: { title: string; description: string }): Effect.Effect<Session, ApiError>
   skipQuestion(id: string, questionId: string): Effect.Effect<Session, ApiError>
@@ -96,7 +97,7 @@ export class Api extends Context.Service<Api, {
         importCapture: (id, capture) => call(sessions.importCapture({ ...params(id), query: { capture } })),
         cancelCapture: (id) => call(sessions.cancelCapture(params(id))),
         addNote: (id, text, question) => call(sessions.note({ ...params(id), payload: { text, question } })),
-        grill: (id) => call(sessions.grill(params(id))),
+        grill: (id, ask) => call(sessions.grill({ ...params(id), query: { ask } })),
         draft: (id) => call(sessions.draft(params(id))),
         saveDraft: (id, payload) => call(sessions.saveDraft({ ...params(id), payload })),
         skipQuestion: (id, question) => call(sessions.skip({ params: { id, question } })),

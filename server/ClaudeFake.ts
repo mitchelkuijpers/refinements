@@ -1,7 +1,16 @@
 import { Effect, Layer } from "effect"
 import type { Triage } from "../src/domain/Project.ts"
 import { providerName } from "../src/domain/Provider.ts"
-import { type Draft, isEarlierRefinement, type Language, liveDecisions, type Session } from "../src/domain/Session.ts"
+import {
+  type ChecklistKey,
+  checklistOf,
+  type Draft,
+  type GrillAsk,
+  isEarlierRefinement,
+  type Language,
+  liveDecisions,
+  type Session
+} from "../src/domain/Session.ts"
 import { Claude, type GrillOutput, type OnActivity, type TriageInput } from "./Claude.ts"
 
 const pretend = (onActivity: OnActivity, lines: ReadonlyArray<string>) =>
@@ -25,7 +34,104 @@ const EXPLANATION = (language: Language) =>
     t(language, "Gepubliceerd", "Published")
   }</span></div>`
 
-const grill = (session: Session, onActivity: OnActivity) =>
+type Checklist = GrillOutput["checklist"]
+
+const clear = (note: string) => ({ clear: true, note })
+const open = (note: string) => ({ clear: false, note })
+
+const scriptedChecklist = (language: Language, round: number): Checklist => {
+  const settled: Checklist = {
+    goal: clear(t(
+      language,
+      "Het team wil antwoorden achteraf kunnen corrigeren voordat ze gepubliceerd worden.",
+      "The team wants to correct answers before they are published."
+    )),
+    scope: clear(t(
+      language,
+      "Iedereen in de sessie mag een antwoord aanpassen; Sanne gebruikt het als eerste.",
+      "Anyone in the session may change an answer; Sanne uses it first."
+    )),
+    outOfScope: clear(t(
+      language,
+      "Een versiegeschiedenis van antwoorden valt erbuiten.",
+      "A version history of answers is left out."
+    )),
+    acceptance: clear(t(
+      language,
+      "Een aangepast antwoord staat zo in de ticket en in het verslag.",
+      "A changed answer shows as changed in the ticket and the comment."
+    )),
+    technical: clear(t(
+      language,
+      "Antwoorden staan in het sessiebestand; publiceren loopt via server/Refinements.ts.",
+      "Answers live in the session file; publishing goes through server/Refinements.ts."
+    ))
+  }
+  if (round >= 3) return settled
+  const round2: Checklist = {
+    ...settled,
+    outOfScope: open(t(
+      language,
+      "Nog open: of een versiegeschiedenis van antwoorden in deze ticket hoort.",
+      "Still open: whether a version history of answers belongs in this ticket."
+    )),
+    acceptance: open(t(
+      language,
+      "Nog open: hoe het team na de release ziet dat het werkt.",
+      "Still open: how the team sees after the release that it works."
+    ))
+  }
+  if (round === 2) return round2
+  return {
+    ...round2,
+    scope: open(t(
+      language,
+      "Nog open: wie het als eerste gebruikt, en wie een antwoord mag aanpassen.",
+      "Still open: who uses it first, and who may change an answer."
+    ))
+  }
+}
+
+const followUp = (language: Language, key: ChecklistKey): GrillOutput["questions"][number] => {
+  const ask = (question: string, why: string) => ({ question, why, codeRefs: [], explanation: null })
+  switch (key) {
+    case "goal":
+      return ask(
+        t(language, "Welk probleem lost dit op, en voor wie?", "What problem does this solve, and for whom?"),
+        t(language, "Zonder doel is elke oplossing goed.", "Without a goal, any solution will do.")
+      )
+    case "scope":
+      return ask(
+        t(
+          language,
+          "Wat is de kleinste versie die het team wil bouwen?",
+          "What is the smallest version worth building?"
+        ),
+        t(language, "Bepaalt hoe groot de ticket wordt.", "Decides how big the ticket is.")
+      )
+    case "outOfScope":
+      return ask(
+        t(
+          language,
+          "Hoort een versiegeschiedenis van antwoorden in deze ticket?",
+          "Does a version history of answers belong in this ticket?"
+        ),
+        t(language, "Houdt de ticket klein genoeg voor één sprint.", "Keeps the ticket small enough for one sprint.")
+      )
+    case "acceptance":
+      return ask(
+        t(language, "Hoe zien we na de release dat het werkt?", "How do we see after the release that it works?"),
+        t(language, "Geeft de acceptatiecriteria.", "Gives the acceptance criteria.")
+      )
+    case "technical":
+      return ask(
+        t(language, "Waar in de code hoort dit thuis?", "Where in the code does this belong?"),
+        t(language, "Scheelt de ontwikkelaar zoekwerk.", "Saves the developer a search.")
+      )
+  }
+}
+
+const grill = (session: Session, ask: GrillAsk, onActivity: OnActivity) =>
   Effect.gen(function*() {
     const { language } = session
     const round = Math.max(0, ...session.questions.map((q) => q.round)) + 1
@@ -49,15 +155,34 @@ const grill = (session: Session, onActivity: OnActivity) =>
       )
       : []
     const decisions = [...fromComments, ...fromAnswers]
-    const output: GrillOutput = round === 1
+    const previous: Checklist = Object.fromEntries(
+      checklistOf(session).map((i) => [i.key, { clear: i.clear, note: i.note }])
+    ) as Checklist
+    const output: GrillOutput = ask === "open"
       ? {
         decisions,
-        readiness: 35,
-        readinessNote: t(
-          language,
-          "Doel is duidelijk, de randgevallen nog niet.",
-          "The goal is clear, the edge cases aren't yet."
-        ),
+        checklist: previous,
+        questions: checklistOf(session).filter((i) => !i.clear).map((i) => followUp(language, i.key))
+      }
+      : ask === "more" && round >= 3
+      ? {
+        decisions,
+        checklist: scriptedChecklist(language, round),
+        questions: [{
+          question: t(
+            language,
+            "Moet support iets weten voordat dit live gaat?",
+            "Does support need to know anything before this goes live?"
+          ),
+          why: t(language, "Niemand heeft het nog over de uitrol gehad.", "Nobody talked about the rollout yet."),
+          codeRefs: [],
+          explanation: null
+        }]
+      }
+      : round === 1
+      ? {
+        decisions,
+        checklist: scriptedChecklist(language, 1),
         questions: [
           {
             question: t(
@@ -106,8 +231,7 @@ const grill = (session: Session, onActivity: OnActivity) =>
       : round === 2
       ? {
         decisions,
-        readiness: 70,
-        readinessNote: t(language, "Nog één ding over de grenzen.", "One more thing about the limits."),
+        checklist: scriptedChecklist(language, 2),
         questions: [
           {
             question: t(
@@ -135,12 +259,7 @@ const grill = (session: Session, onActivity: OnActivity) =>
           }
         ]
       }
-      : {
-        decisions,
-        readiness: 90,
-        readinessNote: t(language, "Klaar om te schrijven.", "Ready to write."),
-        questions: []
-      }
+      : { decisions, checklist: scriptedChecklist(language, round), questions: [] }
     return { output, agentSessionId: undefined }
   })
 
@@ -155,6 +274,9 @@ const draft = (session: Session, onActivity: OnActivity) =>
         return `- **${q.text}** ${said}`
       })
     const decided = liveDecisions(session).map((d) => `- ${d.text}`)
+    const openItems = checklistOf(session).filter((i) => !i.clear).map((i) =>
+      `- **${i.label}:** ${i.note || t(language, "nog niet besproken.", "not discussed yet.")}`
+    )
     const output: Draft = {
       title: session.issue.title,
       description: [
@@ -169,6 +291,9 @@ const draft = (session: Session, onActivity: OnActivity) =>
         "",
         `## ${t(language, "Acceptatiecriteria", "Acceptance criteria")}`,
         `- [ ] ${t(language, "Werkt zoals hierboven besproken.", "Works as discussed above.")}`,
+        "",
+        `## ${t(language, "Open vragen", "Open questions")}`,
+        ...(openItems.length > 0 ? openItems : [t(language, "- Geen.", "- None.")]),
         "",
         `_${t(language, "Demomodus: geschreven zonder Claude.", "Demo mode: written without Claude.")}_`
       ].join("\n")

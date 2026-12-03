@@ -35,6 +35,14 @@ const found = (decision: string, extra: Partial<Found> = {}): Found => ({
   ...extra
 })
 
+const ALL_OPEN = {
+  goal: { clear: false, note: "" },
+  scope: { clear: false, note: "" },
+  outOfScope: { clear: false, note: "" },
+  acceptance: { clear: false, note: "" },
+  technical: { clear: false, note: "" }
+}
+
 const ScriptedClaude = Layer.succeed(
   Claude,
   Claude.of({
@@ -42,7 +50,7 @@ const ScriptedClaude = Layer.succeed(
     lastKnownReady: Effect.succeed(true),
     grill: () =>
       Effect.succeed({
-        output: { questions: [], decisions: rounds.shift() ?? [], readiness: 50, readinessNote: "" },
+        output: { questions: [], decisions: rounds.shift() ?? [], checklist: ALL_OPEN },
         agentSessionId: undefined
       }),
     draft: (session) =>

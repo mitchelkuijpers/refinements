@@ -1659,3 +1659,281 @@ body:has(.session.talk) .topbar {
     height: 96px;
   }
 }
+
+/* ------------------------------------------------------------ quiet actions
+   The question screen shows nothing extra by default. Hovering the ring
+   reveals "Wrap up", hovering the counter reveals "Type instead" and "Skip".
+   Keyboard focus reveals them too, and a tap on the ring or the counter does
+   on touch screens. */
+
+.asking-progress {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 6px 0 6px 12px;
+}
+
+.asking-ring {
+  all: unset;
+  display: inline-grid;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.asking-ring:focus-visible,
+.asking-step:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+
+.asking-ring .readiness-value {
+  font-family: var(--sans);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.asking-wrap,
+.asking-aside {
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.asking-progress:hover .asking-wrap,
+.asking-progress:focus-within .asking-wrap,
+.asking-progress.revealed .asking-wrap,
+.asking-count:hover .asking-aside,
+.asking-count:focus-within .asking-aside,
+.asking-count.revealed .asking-aside {
+  opacity: 1;
+}
+
+/* Without hover, a hidden action can't be hit by accident. */
+@media (hover: none) {
+  .asking-progress:not(.revealed):not(:focus-within) .asking-wrap,
+  .asking-count:not(.revealed):not(:focus-within) .asking-aside {
+    pointer-events: none;
+  }
+}
+
+.asking-wrap {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.asking-wrap:hover:not(:disabled) {
+  color: var(--ink);
+}
+
+.asking-count {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 18px;
+}
+
+button.asking-step {
+  all: unset;
+  font: 700 13px/1 var(--mono);
+  letter-spacing: 0.14em;
+  color: var(--green);
+  cursor: default;
+  border-radius: 4px;
+}
+
+.asking-count .asking-aside {
+  margin-left: 0;
+  white-space: nowrap;
+}
+
+.no-explanation .asking-count .asking-aside {
+  position: absolute;
+  left: 100%;
+  right: auto;
+  margin-left: 28px;
+}
+
+@media (max-width: 560px) {
+  .no-explanation .asking-head {
+    justify-content: center;
+  }
+
+  .no-explanation .asking-count .asking-aside {
+    position: static;
+    margin-left: 0;
+  }
+}
+
+/* The record button's key cap hugs its text in both layouts. */
+.asking-record .key {
+  align-self: flex-start;
+}
+
+.no-explanation .asking-record .key {
+  align-self: center;
+}
+
+/* ------------------------------------------------------------ checklist on the wait screen */
+
+.grill-wait-checklist {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  max-width: 560px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.grill-wait-checklist li {
+  padding: 4px 11px;
+  border-radius: 99px;
+  font-size: 12px;
+}
+
+.grill-wait-checklist .clear {
+  background: var(--rec-soft);
+  color: var(--rec);
+}
+
+.grill-wait-checklist .open {
+  border: 1px dashed color-mix(in oklab, var(--muted) 55%, transparent);
+  color: var(--ink-2);
+  font-weight: 600;
+}
+
+/* ------------------------------------------------------------ grill end
+   The end of the grill, in the wait screen's style: the checklist with what
+   each item says, and one primary action. */
+
+.grill-end {
+  flex: 1;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: 24px;
+}
+
+.grill-end-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  text-align: center;
+  animation: rise 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.grill-end-title {
+  margin: 0;
+  font-size: clamp(24px, 4vw, 30px);
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+}
+
+.grill-end-sub {
+  margin: -4px 0 0;
+  max-width: 30em;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.grill-end-list {
+  width: min(520px, 100%);
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+  border-top: 1px solid var(--line);
+}
+
+.grill-end-list li {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  padding: 9px 2px;
+  border-bottom: 1px solid var(--line);
+}
+
+.grill-end-mark {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  border-radius: 50%;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.grill-end-list .clear .grill-end-mark {
+  background: var(--rec-soft);
+  color: var(--rec);
+}
+
+.grill-end-list .open .grill-end-mark {
+  border: 1.5px dashed var(--mid);
+  color: var(--mid);
+}
+
+.grill-end-list strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.grill-end-note {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.grill-end-list .open .grill-end-note {
+  color: var(--ink-2);
+}
+
+.grill-end-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  margin-top: 8px;
+}
+
+.grill-end-row,
+.grill-end-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 10px 18px;
+}
+
+.grill-end-row {
+  gap: 10px;
+}
+
+.grill-end-links .link,
+.grill-end-back {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.grill-end-links .link:hover:not(:disabled),
+.grill-end-back:hover {
+  color: var(--ink);
+}
+
+.talk-back {
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+@media (max-width: 560px) {
+  .grill-end-list li {
+    padding: 8px 0;
+  }
+}

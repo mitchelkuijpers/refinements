@@ -88,6 +88,27 @@ export const Decision = Schema.Struct({
 })
 export type Decision = typeof Decision.Type
 
+export const ChecklistKey = Schema.Literals(["goal", "scope", "outOfScope", "acceptance", "technical"])
+export type ChecklistKey = typeof ChecklistKey.Type
+
+export const CHECKLIST: ReadonlyArray<{ readonly key: ChecklistKey; readonly label: string }> = [
+  { key: "goal", label: "Goal and context" },
+  { key: "scope", label: "Scope" },
+  { key: "outOfScope", label: "Out of scope" },
+  { key: "acceptance", label: "Acceptance criteria" },
+  { key: "technical", label: "Technical notes" }
+]
+
+export const ChecklistItem = Schema.Struct({
+  key: ChecklistKey,
+  clear: Schema.Boolean,
+  note: Schema.String
+})
+export type ChecklistItem = typeof ChecklistItem.Type
+
+export const GrillAsk = Schema.Literals(["next", "open", "more"])
+export type GrillAsk = typeof GrillAsk.Type
+
 export const AgentStatus = Schema.Literals(["idle", "grilling", "drafting", "failed"])
 export type AgentStatus = typeof AgentStatus.Type
 
@@ -96,8 +117,7 @@ export const Agent = Schema.Struct({
   activity: Schema.Array(Schema.String),
   error: Schema.NullOr(Schema.String),
   startedAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  readiness: Schema.Finite,
-  readinessNote: Schema.String
+  checklist: Schema.optionalKey(Schema.Array(ChecklistItem))
 })
 export type Agent = typeof Agent.Type
 
@@ -132,7 +152,7 @@ export const SessionSummary = Schema.Struct({
   reference: Schema.String,
   questions: Schema.Finite,
   answered: Schema.Finite,
-  readiness: Schema.Finite,
+  clear: Schema.Finite,
   publishedAt: Schema.NullOr(Schema.String)
 })
 export type SessionSummary = typeof SessionSummary.Type
@@ -152,6 +172,20 @@ export class ApiError extends Schema.TaggedError<ApiError, { readonly brand: uni
 }) {}
 
 export const SessionsTag = Query.Tag("sessions")
+
+export interface ChecklistLine extends ChecklistItem {
+  readonly label: string
+}
+
+export const checklistOf = (session: Session): ReadonlyArray<ChecklistLine> =>
+  CHECKLIST.map(({ key, label }) => {
+    const item = session.agent.checklist?.find((i) => i.key === key)
+    return { key, label, clear: item?.clear ?? false, note: item?.note ?? "" }
+  })
+
+export const hasChecklist = (session: Session) => session.agent.checklist !== undefined
+
+export const clearCount = (session: Session) => checklistOf(session).filter((i) => i.clear).length
 
 export const isBusy = (agent: Agent) => agent.status === "grilling" || agent.status === "drafting"
 
