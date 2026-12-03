@@ -32,10 +32,8 @@
           "effect/Path",
           "effect/ConfigProvider#fromDotEnv",
           "effect/reactivity",
-          "@effect/platform-node"
-        ],
-        "allowedExperimentalApis": [
-          "@effect/ui"
+          "@effect/platform-node",
+          "effect/ui"
         ]
       }
     ]
