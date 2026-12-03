@@ -1,8 +1,8 @@
 import { Project } from "#domain/Project"
 import { ApiError } from "#domain/Session"
 import { Api } from "#services/Api"
-import { Query } from "@effect/ui"
 import { Effect, Schema } from "effect"
+import { Query } from "effect/ui"
 
 export class ListProjects extends Query.Service<ListProjects>()("refinements/ListProjects", {
   args: { search: Schema.String },
