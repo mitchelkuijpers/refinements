@@ -1,7 +1,7 @@
 import { ApiError, SessionsTag, SessionSummary } from "#domain/Session"
 import { Api } from "#services/Api"
-import { Query } from "@effect/ui"
 import { Effect, Schema } from "effect"
+import { Query } from "effect/ui"
 
 export class ListSessions extends Query.Service<ListSessions>()("refinements/ListSessions", {
   success: Schema.Array(SessionSummary),

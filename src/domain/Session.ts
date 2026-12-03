@@ -1,5 +1,5 @@
-import { Query } from "@effect/ui"
 import { Effect, Schema } from "effect"
+import { Query } from "effect/ui"
 import { Capture, Transcriber } from "./Capture.ts"
 import { Provider } from "./Provider.ts"
 
