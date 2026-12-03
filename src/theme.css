@@ -1235,3 +1235,161 @@ body:has(.session.talk) .topbar {
     display: none;
   }
 }
+
+/* ------------------------------------------------------------ grill wait
+   While Claude works on a round, the whole page waits with it: the issue
+   title, a calm ring, the latest thing Claude did and how long it's been. */
+
+.session.waiting {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100dvh - 66px);
+  padding-bottom: 28px;
+}
+
+.grill-wait {
+  flex: 1;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  gap: 24px;
+}
+
+.grill-wait-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  text-align: center;
+  animation: rise 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.grill-wait-issue {
+  margin: 0;
+  max-width: 560px;
+  font-size: 15px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.grill-wait-issue strong {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.grill-wait-spinner {
+  position: relative;
+  width: 120px;
+  height: 120px;
+  margin: 6px 0;
+}
+
+.grill-wait-spinner::before,
+.grill-wait-spinner::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+}
+
+.grill-wait-spinner::before {
+  border: 2px solid var(--line);
+  background: radial-gradient(circle, var(--rec-soft) 0%, transparent 70%);
+  animation: wait-breathe 3s ease-in-out infinite;
+}
+
+.grill-wait-spinner::after {
+  border: 2px solid transparent;
+  border-top-color: var(--rec);
+  animation: spin 1.4s linear infinite;
+}
+
+@keyframes wait-breathe {
+  50% {
+    transform: scale(1.12);
+  }
+}
+
+.grill-wait-title {
+  margin: 6px 0 0;
+  font-size: clamp(24px, 4vw, 30px);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+/* The line before fades out, then the latest fades in. */
+.grill-wait-status {
+  display: grid;
+  margin: 0;
+  width: min(560px, 100%);
+  min-height: 1.5em;
+  font-size: 15px;
+  color: var(--muted);
+}
+
+.grill-wait-status > span {
+  grid-area: 1 / 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.grill-wait-status .current {
+  animation: wait-fade-in 0.35s 0.2s ease both;
+}
+
+.grill-wait-status .leaving {
+  animation: wait-fade-out 0.2s ease both;
+}
+
+@keyframes wait-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes wait-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+.grill-wait-sources {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.grill-wait-sources li {
+  padding: 4px 11px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.grill-wait-elapsed {
+  margin: 0;
+  min-height: 1.5em;
+  text-align: center;
+  font: 500 13px var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+@media (max-width: 560px) {
+  .session.waiting {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  .grill-wait-spinner {
+    width: 96px;
+    height: 96px;
+  }
+}

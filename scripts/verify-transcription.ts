@@ -763,15 +763,22 @@ const verifyBrowserHex = async () => {
   await page.unroute("**/api/sessions/*/grill")
   await topBanner.getByRole("button", { name: "Dismiss" }).click()
   await page.getByRole("button", { name: "Grill us" }).click()
+  await seen("while Claude works, the page waits with it", ".grill-wait", "Claude is reading the code")
   check(
-    "once the grill has started, the transcript panel is back with what was said",
-    ((await page.locator(".transcript-panel").textContent()) ?? "").includes("A note typed while Hex works") &&
-      (await page.locator(".decisions-panel").count()) === 1
+    "…with only the way back, the issue's title and what Claude works from",
+    (await page.locator(".talk-side, .recorder, .decisions-panel, .transcript-panel, .grill, .draft").count()) ===
+        0 &&
+      ((await page.locator(".grill-wait-issue").textContent()) ?? "").includes("Refining") &&
+      (await page.locator(".grill-wait-sources li").allInnerTexts()).includes("The issue")
   )
+  await seen("…and shows what Claude is doing", ".grill-wait-status .current", "Reading")
+  await seen("…and how long it's been", ".grill-wait-elapsed", "0:0")
   await seen("the scripted Claude asks its questions", ".question.current", undefined)
   check(
-    "…and the panels are still there with questions",
-    ((await page.locator(".transcript-panel").textContent()) ?? "").includes("Second of two at once")
+    "…and the transcript panel is back with what was said",
+    ((await page.locator(".transcript-panel").textContent()) ?? "").includes("A note typed while Hex works") &&
+      ((await page.locator(".transcript-panel").textContent()) ?? "").includes("Second of two at once") &&
+      (await page.locator(".decisions-panel").count()) === 1
   )
 
   await page.route("**/api/sessions/*/notes", (route) => route.abort())
@@ -891,25 +898,46 @@ const verifyBrowserBiscotti = async () => {
 
   await fresh.first().waitFor({ state: "detached", timeout: 9000 }).catch(() => {})
   await talkButton(page).click()
-  await seen("a discussion recording can run while Claude is asked", ".recorder.capture.recording")
-  await page.getByRole("button", { name: "Grill us" }).click()
-  await seen("the scripted Claude asks its questions", ".question.current", undefined, 20_000)
-  check(
-    "…and the discussion card steps aside for the question",
-    !(await page.locator(".stage-column > .stage").isVisible())
-  )
+  await seen("a third discussion recording starts", ".recorder.capture.recording")
+  check("…and “Grill us” waits while Biscotti records", await page.locator(".talk-grill").isDisabled())
   fake.stop()
+  check(
+    "…and while Biscotti transcribes",
+    await page.locator(".recorder.capture.transcribing").waitFor({ timeout: 5000 }).then(() => true, () => false) &&
+      await page.locator(".talk-grill").isDisabled()
+  )
   const tree = await until(
     () => page.locator("body").ariaSnapshot(),
     (snapshot) => snapshot.includes("Added to the discussion: Sanne"),
     15_000
   )
   check(
-    "a discussion import that lands while a question is current is announced",
+    "the import is announced",
     tree.includes("Added to the discussion: Sanne") &&
-      (await page.locator(".stage-column > .stage [aria-live]").count()) === 0 &&
       (await page.locator(".session > [aria-live='polite'] p").count()) === 1,
     tree
+  )
+  check(
+    "…and once it's in, “Grill us” is ready",
+    await until(() => page.locator(".talk-grill").isEnabled(), (enabled) => enabled, 5000)
+  )
+  await page.getByRole("button", { name: "Grill us" }).click()
+  await seen("Claude's wait screen takes the page", ".grill-wait", "Claude is reading the code")
+  check(
+    "…with no recorder on it",
+    (await page.locator(".recorder, .talk-side").count()) === 0
+  )
+  check(
+    "…and the chips count the comments and the fragments",
+    (await page.locator(".grill-wait-sources li").allInnerTexts()).some((text) => text.endsWith("fragments")),
+    await page.locator(".grill-wait-sources li").allInnerTexts()
+  )
+  await page.keyboard.press("Space")
+  check("…where the space bar records nothing", (await page.locator(".recorder").count()) === 0)
+  await seen("the scripted Claude asks its questions", ".question.current", undefined, 20_000)
+  check(
+    "…and the discussion card steps aside for the question",
+    !(await page.locator(".stage-column > .stage").isVisible())
   )
   await page.keyboard.press("Space")
   await seen("the space bar starts Biscotti for the current question", ".question.current .recorder.capture.recording")
