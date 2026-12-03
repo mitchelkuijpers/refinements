@@ -24,6 +24,9 @@ await mkdir(OUT, { recursive: true })
 const work = await mkdtemp(join(tmpdir(), "refinements-grill-ending-"))
 Object.assign(process.env, {
   DEMO: "1",
+  ISSUE_TRACKER: "gitlab",
+  GITLAB_TOKEN: "",
+  GITHUB_TOKEN: "",
   DATA_DIR: join(work, "data"),
   XDG_DATA_HOME: join(work, "xdg"),
   XDG_CONFIG_HOME: join(work, "xdg"),

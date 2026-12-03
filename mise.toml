@@ -27,13 +27,10 @@ description = "Format every file"
 run = "hk fix --all"
 
 [tasks.check]
-description = "Typecheck, lint, check formatting, verify every explanation fixture, the GitHub requests, the decision log and the setup check"
+description = "Typecheck, lint, check formatting and run every end-to-end check (pnpm verify)"
 run = [
   "pnpm typecheck",
   "pnpm lint",
   "pnpm format:check",
-  "pnpm verify:explanations",
-  "pnpm verify:github",
-  "pnpm verify:decisions",
-  "pnpm verify:setup",
+  "pnpm verify",
 ]

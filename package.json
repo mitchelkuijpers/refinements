@@ -29,6 +29,7 @@
     "verify:setup": "node scripts/verify-setup.ts",
     "verify:grill-ending": "node scripts/verify-grill-ending.ts",
     "verify:ticket": "node scripts/verify-ticket.ts",
+    "verify": "pnpm verify:explanations && pnpm verify:transcription && pnpm verify:github && pnpm verify:decisions && pnpm verify:setup && pnpm verify:grill-ending && pnpm verify:ticket",
     "record:demo": "node scripts/record-demo.ts",
     "lint": "effect-tsgo oxlint --type-aware --deny-warnings --disable-nested-config",
     "format": "dprint fmt",
