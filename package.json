@@ -30,7 +30,7 @@
     "verify:grill-ending": "node scripts/verify-grill-ending.ts",
     "verify:ticket": "node scripts/verify-ticket.ts",
     "record:demo": "node scripts/record-demo.ts",
-    "lint": "effect-tsgo oxlint --type-aware --deny-warnings",
+    "lint": "effect-tsgo oxlint --type-aware --deny-warnings --disable-nested-config",
     "format": "dprint fmt",
     "format:check": "dprint check"
   },

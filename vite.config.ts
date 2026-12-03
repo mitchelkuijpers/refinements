@@ -22,7 +22,8 @@ export default defineConfig(({ command, isSsrBuild, mode }) => {
     server: {
       allowedHosts: [".exe.xyz"],
       port: Number(process.env.PORT ?? 5180),
-      host: process.env.HOST ?? "localhost"
+      host: process.env.HOST ?? "localhost",
+      watch: { ignored: ["**/repos/**"] }
     }
   }
 })
