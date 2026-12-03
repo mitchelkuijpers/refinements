@@ -24,10 +24,10 @@ import { GetConfig } from "#queries/GetConfig"
 import { GetSession } from "#queries/GetSession"
 import { Api } from "#services/Api"
 import { Recorder, RecorderError } from "#services/Recorder"
-import { Command, Component, Head, Mount, Subscription, UiSchema } from "@effect/ui"
-import { Html, HtmlSubscription } from "@effect/ui/html"
 import { Effect, Layer, Queue, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
+import { Command, Component, Head, Mount, Subscription, UiSchema } from "effect/ui"
+import { Html, HtmlSubscription } from "effect/ui/html"
 import {
   duration,
   LanguageToggle,
