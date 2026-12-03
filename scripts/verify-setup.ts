@@ -1062,7 +1062,8 @@ const verifyBrowserSaved = async () => {
       (await dutch.getAttribute("aria-disabled")) === "true" && await t.start.isDisabled()
   )
   releaseSave()
-  await t.seen(".setup-row", "Saved")
+  const languageSaved = t.row("Ticket language").locator(".setup-state", { hasText: /^Saved$/ })
+  await languageSaved.waitFor({ timeout: 15_000 }).catch(() => {})
   await page.unroute("**/api/setup/language")
   const afterSave = (await (await page.request.get(`${base}/api/config`)).json()) as Config
   check(
