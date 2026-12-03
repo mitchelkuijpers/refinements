@@ -39,10 +39,17 @@ export const Segment = Schema.Struct({
 })
 export type Segment = typeof Segment.Type
 
+export const CodeSnippet = Schema.Struct({
+  start: Schema.Finite,
+  lines: Schema.Array(Schema.String)
+})
+export type CodeSnippet = typeof CodeSnippet.Type
+
 export const CodeRef = Schema.Struct({
   path: Schema.String,
   line: Schema.NullOr(Schema.Finite),
-  note: Schema.String
+  note: Schema.String,
+  snippet: Schema.optionalKey(CodeSnippet)
 })
 export type CodeRef = typeof CodeRef.Type
 
@@ -88,6 +95,7 @@ export const Agent = Schema.Struct({
   status: AgentStatus,
   activity: Schema.Array(Schema.String),
   error: Schema.NullOr(Schema.String),
+  startedAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
   readiness: Schema.Finite,
   readinessNote: Schema.String
 })

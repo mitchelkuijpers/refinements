@@ -37,6 +37,8 @@ export class Api extends Context.Service<Api, {
   draft(id: string): Effect.Effect<Session, ApiError>
   saveDraft(id: string, draft: { title: string; description: string }): Effect.Effect<Session, ApiError>
   skipQuestion(id: string, questionId: string): Effect.Effect<Session, ApiError>
+  finishQuestion(id: string, questionId: string): Effect.Effect<Session, ApiError>
+  editSegment(id: string, segmentId: string, text: string): Effect.Effect<Session, ApiError>
   updateDecision(
     id: string,
     decisionId: string,
@@ -98,6 +100,8 @@ export class Api extends Context.Service<Api, {
         draft: (id) => call(sessions.draft(params(id))),
         saveDraft: (id, payload) => call(sessions.saveDraft({ ...params(id), payload })),
         skipQuestion: (id, question) => call(sessions.skip({ params: { id, question } })),
+        finishQuestion: (id, question) => call(sessions.finishQuestion({ params: { id, question } })),
+        editSegment: (id, segment, text) => call(sessions.segment({ params: { id, segment }, payload: { text } })),
         updateDecision: (id, decision, payload) => call(sessions.decision({ params: { id, decision }, payload })),
         setLanguage: (id, language) => call(sessions.language({ ...params(id), payload: { language } })),
         publish: (id) => call(sessions.publish(params(id)))

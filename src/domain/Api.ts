@@ -154,6 +154,17 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
     success: Session,
     error: SessionNotFound
   }))
+  .add(HttpApiEndpoint.post("finishQuestion", "/sessions/:id/questions/:question/done", {
+    params: { ...sessionId, question: Schema.String },
+    success: Session,
+    error: [SessionNotFound, BadRequest]
+  }))
+  .add(HttpApiEndpoint.put("segment", "/sessions/:id/segments/:segment", {
+    params: { ...sessionId, segment: Schema.String },
+    payload: Schema.Struct({ text: Schema.String }),
+    success: Session,
+    error: [SessionNotFound, BadRequest]
+  }))
   .add(HttpApiEndpoint.put("decision", "/sessions/:id/decisions/:decision", {
     params: { ...sessionId, decision: Schema.String },
     payload: Schema.Struct({ text: Schema.String, status: DecisionStatus }),

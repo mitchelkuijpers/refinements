@@ -2,11 +2,12 @@ import { NodeServices } from "@effect/platform-node"
 import { ConfigProvider, Effect, Layer } from "effect"
 import { FetchHttpClient } from "effect/http"
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { ActiveTracker } from "../server/ActiveTracker.ts"
 import { Claude, decisionLog, type GrillOutput, issueContext } from "../server/Claude.ts"
+import { makeWithSnippets } from "../server/CodeSnippet.ts"
 import { Preferences } from "../server/Preferences.ts"
 import { Refinements } from "../server/Refinements.ts"
 import { SessionStore } from "../server/SessionStore.ts"
@@ -168,6 +169,37 @@ const program = Effect.gen(function*() {
   assert.equal(shortDate("2026-11-18T23:30:00Z", "en"), "18 Nov")
   assert.match(transcriptNote(late), /<!-- refinements:decisions -->/)
   checks.push("dates are the same day in the app and in the published comment")
+
+  const repo = join(dataDir, "repo")
+  yield* Effect.promise(async () => {
+    await mkdir(join(repo, "src"), { recursive: true })
+    await writeFile(join(repo, "src/a.ts"), Array.from({ length: 7 }, (_, i) => `line ${i + 1}`).join("\n") + "\n")
+    await writeFile(join(dataDir, "secret.txt"), "secret\n")
+    await symlink(join(dataDir, "secret.txt"), join(repo, "src/link.txt"))
+  })
+  const withSnippets = yield* makeWithSnippets.pipe(Effect.provide(NodeServices.layer))
+  const ref = (path: string, line: number | null) => ({ path, line, note: path })
+  const refs = yield* withSnippets(repo, [
+    ref("src/a.ts", 2),
+    ref("src/a.ts", 6),
+    ref("src/a.ts", 9),
+    ref("src/a.ts", null),
+    ref("../secret.txt", 1),
+    ref(join(dataDir, "secret.txt"), 1),
+    ref("src/link.txt", 1),
+    ref("src/missing.ts", 1)
+  ])
+  assert.deepEqual(refs[0]!.snippet, { start: 2, lines: ["line 2", "line 3", "line 4", "line 5", "line 6"] })
+  assert.deepEqual(refs[1]!.snippet, { start: 6, lines: ["line 6", "line 7"] })
+  assert.deepEqual(refs.slice(2).map((r) => r.snippet), [
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined
+  ])
+  checks.push("code snippets come from inside the checkout only, a few lines from the referenced one")
 })
 
 try {

@@ -5,7 +5,7 @@
 
    Minimal by design: while there is an open question, the screen shows that
    one question and the record button. Claude's explanation, when there is
-   one, opens next to it. */
+   one, sits next to it. */
 
 :root {
   --radius: 22px;
@@ -177,93 +177,12 @@ body {
   color: var(--green);
 }
 
-/* While a question is open, everything but that question leaves. */
-.session-grid:has(.question.current) {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.session-grid:has(.question.current) .context-column,
-.stage-column:has(.question.current) > .stage,
-.stage-column:has(.question.current) > .draft,
-.grill:has(.question.current) > .section-head,
-.grill:has(.question.current) .round-label,
-.grill:has(.question.current) .question:not(.current) {
-  display: none;
-}
-
-.question.current {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  gap: 0;
-  padding: 72px 32px 56px;
-  border: 0;
-  background: transparent;
-  backdrop-filter: none;
-  animation: rise 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) both;
-}
-
-.question.current .question-number {
-  display: none;
-}
-
-/* "1 / 3": where the room is in this round. */
-.question.current::before {
-  content: attr(data-step);
-  font: 700 13px/1 var(--mono);
-  letter-spacing: 0.14em;
-  color: var(--green);
-  padding-bottom: 28px;
-}
-
-.question.current .question-body {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-
-.question.current .question-text {
-  font-weight: 800;
-  font-size: clamp(30px, 3.4vw, 46px);
-  line-height: 1.15;
-  letter-spacing: -0.03em;
-  max-width: 20em;
-  text-wrap: balance;
-}
-
-.question.current .question-text code {
-  font-size: 0.7em;
-  background: var(--rec-soft);
-  color: var(--green);
-}
-
-.question.current .question-why,
-.question.current .code-refs,
 .recorder-text .small {
   display: none;
 }
 
-/* One big record button under the question. */
-.question.current .question-actions {
-  align-items: center;
-  margin-top: 56px;
-  gap: 18px;
-}
-
-.question.current .recorder {
-  flex-direction: column;
-  gap: 14px;
-}
-
-.question.current .recorder.compact .record-button,
 .recorder:not(.compact) .record-button {
   --size: 92px;
-}
-
-.question.current .recorder.compact .record-button .icon {
-  width: 32px;
-  height: 32px;
 }
 
 .record-button {
@@ -280,45 +199,6 @@ body {
 .record-button.stop::before,
 .record-button.stop::after {
   border-color: var(--green);
-}
-
-.question.current .recorder-text strong {
-  font-weight: 600;
-  color: var(--muted);
-  font-size: 14px;
-}
-
-.question.current .question-links {
-  padding-left: 0;
-  margin-top: 0;
-  justify-content: center;
-}
-
-.question.current .recorder.live {
-  width: min(560px, 100%);
-}
-
-.question.current .recorder-live {
-  width: 100%;
-  align-items: center;
-}
-
-.question.current .recorder-row {
-  justify-content: center;
-}
-
-.question.current .recorder.capture .recorder-text {
-  align-items: center;
-}
-
-.question.current .timer {
-  margin-right: 0;
-}
-
-.question.current .waveform {
-  height: 64px;
-  width: 100%;
-  justify-content: center;
 }
 
 .waveform span {
@@ -350,63 +230,442 @@ body {
   flex: 1;
 }
 
-/* ------------------------------------------------------------ explanation
-   Open by default when Claude added one (E hides it): the question moves left, the explanation
-   (a sandboxed frame) takes the right. */
+/* ------------------------------------------------------------ asking
+   One open question fills the page: the question, why Claude asks it, the
+   code it points at and the answer as it comes in. Claude's explanation,
+   when there is one, sits on the right. The team moves on with "Next". */
 
-.question.current.explaining {
+.session.asking {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100dvh - 66px);
+  padding-bottom: 32px;
+}
+
+.asking-page {
+  flex: 1;
   display: grid;
-  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
-  grid-template-areas:
-    "step side"
-    "body side";
   grid-template-rows: auto 1fr;
-  column-gap: 56px;
-  align-items: start;
+  gap: 24px;
+}
+
+.asking-top .readiness {
+  flex-shrink: 0;
+}
+
+.asking-stage {
+  display: grid;
+  align-items: center;
+  min-width: 0;
+}
+
+.asking-question {
+  display: grid;
+  gap: 56px;
+  align-items: center;
+  min-width: 0;
+  animation: rise 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.asking-question.with-explanation {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.asking-question.no-explanation {
+  width: min(680px, 100%);
+  margin: 0 auto;
+  text-align: center;
+}
+
+.asking-main {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.no-explanation .asking-main {
+  align-items: center;
+}
+
+.asking-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  min-height: 22px;
+}
+
+.no-explanation .asking-head {
+  justify-content: center;
+}
+
+.asking-step {
+  font: 700 13px/1 var(--mono);
+  letter-spacing: 0.14em;
+  color: var(--green);
+}
+
+.asking-aside {
+  margin-left: auto;
+  display: flex;
+  gap: 16px;
+}
+
+.no-explanation .asking-aside {
+  position: absolute;
+  right: 0;
+}
+
+.asking-aside .link {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.asking-aside .link:hover {
+  color: var(--ink);
+}
+
+.asking-text {
+  margin: 0;
+  font-size: clamp(28px, 3vw, 40px);
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.with-explanation .asking-text {
+  font-size: clamp(26px, 2.4vw, 34px);
+}
+
+.asking-text code {
+  font-size: 0.7em;
+  background: var(--rec-soft);
+  color: var(--green);
+}
+
+.asking-why {
+  margin: 0;
+  max-width: 34em;
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.code-toggle {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.code-toggle:hover {
+  color: var(--ink);
+}
+
+.code-toggle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+.code-toggle .chevron {
+  font-size: 12px;
+}
+
+.snippets {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  max-width: 36em;
   text-align: left;
-  padding: 48px 0 40px;
+  animation: rise 0.25s both;
 }
 
-.question.current.explaining::before {
-  grid-area: step;
-  justify-self: start;
-}
-
-.question.current.explaining .question-body {
-  grid-area: body;
-  align-items: flex-start;
-}
-
-.question.current.explaining .question-text {
-  font-size: clamp(26px, 2.5vw, 36px);
-}
-
-.question.current.explaining .question-actions {
-  align-items: flex-start;
-  margin-top: 44px;
-}
-
-.question.current.explaining .recorder {
-  align-items: flex-start;
-}
-
-.question.current.explaining .question-links,
-.question.current.explaining .recorder-row {
-  justify-content: flex-start;
-}
-
-.question.current.explaining .recorder.capture .recorder-text {
-  align-items: flex-start;
-  text-align: left;
-}
-
-.explanation {
-  grid-area: side;
+.snippet {
+  margin: 0;
   border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.snippet figcaption {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding: 8px 12px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.snippet-link {
+  flex-shrink: 0;
+  font: 12px var(--mono);
+  color: var(--muted);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.snippet-link:hover {
+  color: var(--green);
+}
+
+.snippet pre {
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--surface-2);
+  font: 12.5px/1.6 var(--mono);
+  color: var(--ink-2);
+  overflow-x: auto;
+}
+
+.snippet-line {
+  display: block;
+  white-space: pre;
+}
+
+.line-number {
+  display: inline-block;
+  width: 3em;
+  color: var(--muted);
+  opacity: 0.6;
+  user-select: none;
+}
+
+.asking-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  margin-top: 18px;
+}
+
+.no-explanation .asking-answer {
+  align-items: center;
+}
+
+.answer-part {
+  position: relative;
+  width: 100%;
+  max-width: 34em;
+  padding: 12px 40px 12px 16px;
+  border-left: 3px solid var(--rec);
+  border-radius: 0 12px 12px 0;
+  background: var(--surface-2);
+  text-align: left;
+  animation: rise 0.4s both;
+  transition: background 0.15s;
+}
+
+.answer-part.editable {
+  cursor: text;
+}
+
+.answer-part.editable:hover {
+  background: var(--rec-soft);
+}
+
+.answer-part .answer-text {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.answer-part .turn {
+  margin: 0 0 6px;
+}
+
+.answer-part .turn:last-child {
+  margin-bottom: 0;
+}
+
+.answer-part .speaker {
+  margin-right: 6px;
+}
+
+.answer-pen {
+  all: unset;
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  font-size: 14px;
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.answer-part:hover .answer-pen,
+.answer-pen:focus-visible {
+  opacity: 1;
+}
+
+.answer-pen:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.answer-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  max-width: 34em;
+}
+
+.answer-edit textarea,
+.asking-answer .note-composer textarea {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.55;
+  resize: vertical;
+  background: var(--paper);
+  color: var(--ink);
+  text-align: left;
+}
+
+.answer-edit textarea:focus,
+.asking-answer .note-composer textarea:focus {
+  outline: none;
+  border-color: var(--rec);
+}
+
+.answer-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 16px;
+}
+
+.answer-edit-actions .link {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.asking-answer .note-composer {
+  max-width: 34em;
+}
+
+.asking-record,
+.asking-next {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.asking-record {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.no-explanation .asking-record {
+  align-items: center;
+}
+
+.asking-record .record-button {
+  --size: 92px;
+}
+
+.asking-record .record-button .icon {
+  width: 32px;
+  height: 32px;
+}
+
+.record-button.quiet {
+  --size: 48px;
+  background: transparent;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  box-shadow: none;
+}
+
+.record-button.quiet:hover:not(:disabled) {
+  border-color: var(--rec);
+  color: var(--rec);
+}
+
+.record-button.quiet .icon {
+  width: 20px;
+  height: 20px;
+}
+
+.key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 60px;
+  height: 22px;
+  padding: 0 7px;
+  font: 600 11px var(--sans);
+  color: var(--ink-2);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: 6px;
+}
+
+.asking-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.asking-hint .key {
+  min-width: 0;
+}
+
+/* The recorder while an answer comes in. */
+.asking-answer .recorder {
+  width: auto;
+  max-width: 34em;
+}
+
+.no-explanation .asking-answer .recorder {
+  justify-content: center;
+}
+
+.asking-answer .recorder.live {
+  width: min(520px, 100%);
+}
+
+.asking-answer .recorder.compact .record-button {
+  --size: 56px;
+}
+
+.asking-answer .recorder-text {
+  text-align: left;
+}
+
+.asking-answer .timer {
+  margin-right: 0;
+}
+
+/* Claude's explanation: a sandboxed frame that reports its height. */
+.explanation {
   border-radius: var(--radius);
   overflow: hidden;
   background: #032f3e;
-  animation: slide-in 0.35s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  animation: rise 0.5s 0.1s cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
 
 @media (prefers-color-scheme: light) {
@@ -415,7 +674,6 @@ body {
   }
 }
 
-/* The frame reports its content height and gets it; past the cap it scrolls. */
 .explanation iframe {
   display: block;
   width: 100%;
@@ -425,22 +683,30 @@ body {
   transition: height 0.2s ease;
 }
 
-.explain-toggle {
-  color: var(--green);
-}
-
-@keyframes slide-in {
-  from {
-    opacity: 0;
-    transform: translateX(16px);
+@media (max-width: 900px) {
+  .asking-question.with-explanation {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 32px;
   }
 }
 
-@media (max-width: 900px) {
-  .question.current.explaining {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "step" "body" "side";
-    row-gap: 28px;
+@media (max-width: 560px) {
+  .session.asking {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  .no-explanation .asking-aside {
+    position: static;
+  }
+
+  .no-explanation .asking-head {
+    justify-content: space-between;
+  }
+
+  .snippet figcaption {
+    flex-direction: column;
+    gap: 4px;
   }
 }
 
