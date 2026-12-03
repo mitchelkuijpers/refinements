@@ -1,7 +1,7 @@
 import { ApiError, Config } from "#domain/Session"
 import { Api } from "#services/Api"
-import { Query } from "@effect/ui"
 import { Effect } from "effect"
+import { Query } from "effect/ui"
 
 export class GetConfig extends Query.Service<GetConfig>()("refinements/GetConfig", {
   success: Config,

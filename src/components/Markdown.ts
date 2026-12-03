@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 
 type Block =
   | { readonly _tag: "Heading"; readonly level: number; readonly text: string }
